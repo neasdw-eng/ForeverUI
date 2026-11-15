@@ -5,8 +5,8 @@ Install: this folder lives at `_forever_/Interface/AddOns/ForeverUI`. `/reload` 
 
 ## Keys
 - **Shift+B**: blessing wheel (casts on friendly target, else you)
-- **Shift+L**: show/hide quest list
-- **Shift+V**: show/hide damage meter
+- **Shift+L**: show/hide quest list (hidden after each reload)
+- **Shift+V**: show/hide damage meter (hidden after each reload)
 - **B**: open/close all bags (bag bar appears while open)
 - **Enter**: chat (input box hidden otherwise)
 

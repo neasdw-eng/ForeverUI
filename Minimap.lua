@@ -273,7 +273,7 @@ end)
 table.insert(ns.inits, function()
 	local tracker = ObjectiveTrackerFrame or WatchFrame or QuestWatchFrame
 	if not tracker then return end
-	local hidden = false
+	local hidden = true -- starts hidden after every reload; Shift+L shows it
 
 	-- Hide the "All Objectives" / "Quests" header bars; keep just the quest list.
 	local headers = {}
@@ -333,6 +333,7 @@ table.insert(ns.inits, function()
 			pcall(tracker.EnableMouse, tracker, not hidden)
 		end
 	end
+	apply()
 	local btn = CreateFrame("Button", "ForeverUIQuestToggle", UIParent)
 	btn:SetScript("OnClick", function()
 		hidden = not hidden
@@ -407,7 +408,7 @@ end)
 ---------------------------------------------------------------------------
 table.insert(ns.inits, function()
 	local row, zoneTop, zoneBottom, zoneLeft, zoneRight, meterWin
-	local meterHidden = false
+	local meterHidden = true -- starts hidden after every reload; Shift+V shows it
 
 	local function collect(win, title)
 		local tTop, tBottom = title:GetTop(), title:GetBottom()
@@ -445,6 +446,10 @@ table.insert(ns.inits, function()
 		hooksecurefunc(win, "SetAlpha", function(self, a)
 			if meterHidden and a and a > 0 then self:SetAlpha(0) end
 		end)
+		if meterHidden then
+			win:SetAlpha(0)
+			if not InCombatLockdown() and win.EnableMouse then pcall(win.EnableMouse, win, false) end
+		end
 		zoneLeft, zoneRight = win:GetLeft(), win:GetRight()
 		zoneTop, zoneBottom = tTop + 6, tBottom - 12
 	end
