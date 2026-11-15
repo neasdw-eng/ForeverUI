@@ -112,6 +112,23 @@ table.insert(ns.inits, function()
 	stripCluster()
 	if C_Timer then C_Timer.After(1, stripCluster) end
 
+	-- The day/night sun button sits inside MinimapContainer as an unnamed
+	-- ~42px frame; hide any small unnamed child there (not the map itself).
+	local function hideSun()
+		local mcont = mc and mc.MinimapContainer
+		if not mcont then return end
+		for _, c in ipairs(safeList(mcont, "GetChildren")) do
+			if c ~= Minimap and not c:GetName() and (c:GetWidth() or 0) < 60 and not c.fuiMuted then
+				c.fuiMuted = true
+				c:SetAlpha(0)
+				if c.EnableMouse then pcall(c.EnableMouse, c, false) end
+				hooksecurefunc(c, "SetAlpha", function(self, a) if a and a > 0 then self:SetAlpha(0) end end)
+			end
+		end
+	end
+	hideSun()
+	if C_Timer then C_Timer.After(1, hideSun); C_Timer.After(5, hideSun) end
+
 	-- Hide the game's own decimal coordinate readout (ours is on the map).
 	local hiddenCoords
 	local function sweep(frame, depth)

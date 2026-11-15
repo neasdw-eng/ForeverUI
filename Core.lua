@@ -398,6 +398,26 @@ SlashCmdList.FOREVERUI = function(msg)
 		end
 		return
 	end
+	if msg and msg:lower():find("mapicons") then
+		-- List visible named frames whose centre is over the minimap.
+		local l, r, t, b = Minimap:GetLeft(), Minimap:GetRight(), Minimap:GetTop(), Minimap:GetBottom()
+		local seen = {}
+		local function walk(f, depth)
+			if depth > 3 or seen[f] or (f.IsForbidden and f:IsForbidden()) then return end
+			seen[f] = true
+			for _, c in ipairs({ f:GetChildren() }) do
+				if c:IsVisible() and c:GetEffectiveAlpha() > 0.05 then
+					local x, y = c:GetCenter()
+					if x and x > l and x < r and y > b and y < t and c ~= Minimap then
+						print("|cffE8B04AFUI map|r", c:GetName() or (c.GetDebugName and c:GetDebugName()) or "?", math.floor(c:GetWidth()))
+					end
+				end
+				walk(c, depth + 1)
+			end
+		end
+		walk(Minimap, 0); walk(MinimapCluster, 0)
+		return
+	end
 	if msg and msg:lower():find("meter") then
 		-- List everything in the top 70px of the damage meter window.
 		local title = ns.meterTitle

@@ -30,6 +30,7 @@ Install: this folder lives at `_forever_/Interface/AddOns/ForeverUI`. `/reload` 
 - `/fui debug` – log action-bar drag/drop steps to chat
 - `/fui focus` – list frames under the mouse (find invisible click-blockers)
 - `/fui rows` – list what's on each center bar (bottom to top)
+- `/fui mapicons` – list frames sitting on the minimap
 - `/fui meter` – list the damage meter's header textures (debug)
 - `/fui place <spellbookIndex> <slot>` – put a spellbook spell into a bar slot
 - **FUI Rebuff** macro – casts missing aura / Find Minerals / Find Treasure
