@@ -130,12 +130,6 @@ function ns.AuraPicker(parent)
 	ev:RegisterEvent("PLAYER_REGEN_ENABLED")
 	ev:SetScript("OnEvent", build)
 
-	ab:SetScript("OnEnter", function(self)
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		GameTooltip:SetText("Click to choose an aura")
-		GameTooltip:Show()
-	end)
-	ab:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	return ab
 end
 

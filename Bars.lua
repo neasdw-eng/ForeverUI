@@ -136,6 +136,7 @@ local function MakeButton(parent, name, slot, size, bindCmd)
 	over:SetFrameLevel(b.cd:GetFrameLevel() + 2)
 	b.hotkey = ns.Text(over, 10, "RIGHT")
 	b.hotkey:SetPoint("TOPRIGHT", -2, -3)
+	b.hotkey:Hide() -- keybind labels hidden
 	b.count = ns.Text(over, 11, "RIGHT")
 	b.count:SetPoint("BOTTOMRIGHT", -2, 2)
 
@@ -179,8 +180,12 @@ local function UpdateButton(b)
 		b.count:SetText("")
 		b.cd:SetCooldown(0, 0)
 		ns.SetBorderColor(b, { 0, 0, 0, 0.6 })
+		-- Empty slots fade to 15%, but show fully while you're placing a spell.
+		local want = GetCursorInfo() and 1 or 0.15
+		if b:GetAlpha() ~= want then b:SetAlpha(want) end
 		return
 	end
+	if b:GetAlpha() ~= 1 then b:SetAlpha(1) end
 	b.icon:SetTexture(actionTexture(s))
 	b.icon:Show()
 

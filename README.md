@@ -17,6 +17,7 @@ Install: this folder lives at `_forever_/Interface/AddOns/ForeverUI`. `/reload` 
 - `Shift+1`–`Shift+=` (slots 66–71, 19–24)
 - Right side: two columns (slots 25–48), keys from WoW's Right bar bindings.
 - Player bars/icons fade to 20% out of combat.
+- Keybind labels hidden; empty slots at 15% (full while placing a spell).
 
 ## Mouse
 - **Shift+click** a bar slot to pick up its spell; **click** another slot to place/swap.
