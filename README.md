@@ -10,11 +10,11 @@ Install: this folder lives at `_forever_/Interface/AddOns/ForeverUI`. `/reload` 
 - **B**: open/close all bags (bag bar appears while open)
 - **Enter**: chat (input box hidden otherwise)
 
-## Action bars (center, 12 wide x 4 high, bottom to top)
-- `1`–`=` (slots 1–12)
-- `Shift+A`–`Shift+'` (slots 49–60; Shift+L skipped – it toggles quests)
-- `Shift+Q`–`Shift+]` (slots 61–65, 72, 13–18)
-- `Shift+1`–`Shift+=` (slots 66–71, 19–24)
+## Action bars (center, 12 wide x 4 high, top to bottom)
+- Top – misc/consumables: `Shift+A`–`Shift+'` (slots 49–60; Shift+L skipped – it toggles quests)
+- Divine Protection row: `Shift+1`–`Shift+=` (slots 66–71, 19–24)
+- Holy Light row: `Shift+Q`–`Shift+]` (slots 61–65, 72, 13–18)
+- Bottom – combat: `1`–`=` (slots 1–12)
 - Right side: two columns (slots 25–48), keys from WoW's Right bar bindings.
 - Player bars/icons fade to 20% out of combat.
 - Keybind labels hidden; empty slots at 15% (full while placing a spell).
@@ -29,6 +29,7 @@ Install: this folder lives at `_forever_/Interface/AddOns/ForeverUI`. `/reload` 
 - `/fui` – info
 - `/fui debug` – log action-bar drag/drop steps to chat
 - `/fui focus` – list frames under the mouse (find invisible click-blockers)
+- `/fui rows` – list what's on each center bar (bottom to top)
 - `/fui meter` – list the damage meter's header textures (debug)
 - `/fui place <spellbookIndex> <slot>` – put a spellbook spell into a bar slot
 - **FUI Rebuff** macro – casts missing aura / Find Minerals / Find Treasure

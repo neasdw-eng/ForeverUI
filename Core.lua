@@ -378,6 +378,26 @@ SlashCmdList.FOREVERUI = function(msg)
 		print("|cffE8B04AFUI|r placed spellbook " .. bi .. " in slot " .. sl)
 		return
 	end
+	if msg and msg:lower():find("rows") then
+		-- Print the first named action on each center row (bottom to top).
+		for r, b in ipairs(ns.centerRows or {}) do
+			local names = {}
+			for _, btn in ipairs(b) do
+				local kind, id = GetActionInfo(btn.slot)
+				local name
+				if kind == "spell" then
+					name = (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and GetSpellInfo(id))
+				elseif kind == "item" then
+					name = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or (GetItemInfo and GetItemInfo(id))
+				elseif kind == "macro" then
+					name = GetMacroInfo and GetMacroInfo(id)
+				end
+				if name then names[#names + 1] = name end
+			end
+			print("|cffE8B04AFUI row " .. r .. "|r", table.concat(names, ", "))
+		end
+		return
+	end
 	if msg and msg:lower():find("meter") then
 		-- List everything in the top 70px of the damage meter window.
 		local title = ns.meterTitle
