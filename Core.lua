@@ -1,0 +1,370 @@
+-- ForeverUI: Core
+-- Shared colors, layout, widget helpers and API compatibility shims.
+
+local ADDON, ns = ...
+ForeverUI = ns
+
+ns.inits = {}
+ns.flat = "Interface\\Buttons\\WHITE8x8"
+ns.font = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
+
+local function rgb(h)
+	return tonumber(h:sub(1, 2), 16) / 255, tonumber(h:sub(3, 4), 16) / 255, tonumber(h:sub(5, 6), 16) / 255
+end
+ns.rgb = rgb
+
+ns.colors = {
+	panel   = { rgb("1B2128") },
+	border  = { rgb("2E3640") },
+	text    = { rgb("E6E8EB") },
+	muted   = { rgb("A9B0B8") },
+	dim     = { rgb("6B737D") },
+	accent  = { rgb("E8B04A") },
+	health  = { rgb("3FB565") },
+	mana    = { rgb("3B82F6") },
+	enemy   = { rgb("C9433A") },
+	danger  = { rgb("F26B5B") },
+	xp      = { rgb("8A5CD6") },
+	rested  = { rgb("4F9BFF") },
+	paladin = { rgb("F48CBA") },
+}
+
+-- Positions, tuned for 1920x1080 at UI scale 1.0. Edit these to move things.
+ns.layout = {
+	player    = { "TOP", UIParent, "CENTER", -150, -80 },
+	target    = { "TOP", UIParent, "CENTER", 150, -80 },
+	cast      = { "BOTTOM", UIParent, "BOTTOM", 0, 236 },
+	swing     = { "BOTTOM", UIParent, "BOTTOM", 0, 196 },
+	cooldowns = { "BOTTOM", UIParent, "BOTTOM", 0, 154 },
+	party     = { "TOPLEFT", UIParent, "TOPLEFT", 24, -290 },
+	actionbar = { "BOTTOM", UIParent, "BOTTOM", 0, 18 },
+	rightbars = { "RIGHT", UIParent, "RIGHT", -6, 0 },
+	info      = { "BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", -24, 18 },
+	bagbar    = { "BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", -96, 44 },
+	minimap   = { "TOPRIGHT", UIParent, "TOPRIGHT", -6, -30 },
+}
+
+-- Blessing timer turns red when it has less than this many seconds left.
+ns.blessingWarn = 30
+
+---------------------------------------------------------------------------
+-- Hiding Blizzard frames
+---------------------------------------------------------------------------
+ns.hider = CreateFrame("Frame")
+ns.hider:Hide()
+
+function ns.Kill(f)
+	if not f then return end
+	if f.UnregisterAllEvents then f:UnregisterAllEvents() end
+	f:Hide()
+	f:SetParent(ns.hider)
+end
+
+---------------------------------------------------------------------------
+-- Widget helpers
+---------------------------------------------------------------------------
+local function withBackdrop(f)
+	if not f.SetBackdrop and BackdropTemplateMixin then
+		Mixin(f, BackdropTemplateMixin)
+	end
+	return f
+end
+
+-- 1px border drawn just outside a frame.
+function ns.Border(f, color)
+	local b = withBackdrop(CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil))
+	b:SetPoint("TOPLEFT", -1, 1)
+	b:SetPoint("BOTTOMRIGHT", 1, -1)
+	b:SetFrameLevel(f:GetFrameLevel() + 2)
+	b:SetBackdrop({ edgeFile = ns.flat, edgeSize = 1 })
+	b:SetBackdropBorderColor(unpack(color or ns.colors.border))
+	f.fuiBorder = b
+	return b
+end
+
+function ns.SetBorderColor(f, color)
+	if f.fuiBorder then f.fuiBorder:SetBackdropBorderColor(unpack(color)) end
+end
+
+function ns.Text(parent, size, justify)
+	local t = parent:CreateFontString(nil, "OVERLAY")
+	t:SetFont(ns.font, size or 12, "OUTLINE")
+	t:SetJustifyH(justify or "LEFT")
+	t:SetTextColor(unpack(ns.colors.text))
+	return t
+end
+
+function ns.Bar(parent, w, h, color)
+	local s = CreateFrame("StatusBar", nil, parent)
+	s:SetSize(w, h)
+	s:SetStatusBarTexture(ns.flat)
+	s:SetStatusBarColor(unpack(color or ns.colors.health))
+	s:SetMinMaxValues(0, 1)
+	s:SetValue(1)
+	local bg = s:CreateTexture(nil, "BACKGROUND")
+	bg:SetAllPoints()
+	bg:SetColorTexture(unpack(ns.colors.panel))
+	ns.Border(s)
+	return s
+end
+
+-- Square icon with a border and an optional label underneath.
+function ns.Icon(parent, size, withLabel)
+	local f = CreateFrame("Frame", nil, parent)
+	f:SetSize(size, size)
+	f.tex = f:CreateTexture(nil, "ARTWORK")
+	f.tex:SetAllPoints()
+	f.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	ns.Border(f, { 0, 0, 0, 0.6 })
+	if withLabel then
+		f.label = ns.Text(f, 11, "CENTER")
+		f.label:SetPoint("TOP", f, "BOTTOM", 0, -3)
+	end
+	return f
+end
+
+-- Clickable unit frame (left click targets, right click opens the menu).
+function ns.UnitButton(name, unit, w, h)
+	local b = CreateFrame("Button", name, UIParent, "SecureUnitButtonTemplate")
+	b:SetSize(w, h)
+	b:SetAttribute("unit", unit)
+	b:SetAttribute("*type1", "target")
+	b:SetAttribute("*type2", "togglemenu")
+	b:RegisterForClicks("AnyUp")
+	b.unit = unit
+	return b
+end
+
+-- Secure menus: buttons get both down and up clicks; the game casts on one
+-- of them (ActionButtonUseKeyDown). Close the menu only after that one.
+function ns.CastsOnKeyDown()
+	return GetCVarBool and GetCVarBool("ActionButtonUseKeyDown") or false
+end
+ns.CLOSE_AFTER_CAST = [[
+	local onDown = owner:GetAttribute("castOnDown") == 1
+	if (message == 1) == onDown then self:GetParent():Hide() end
+]]
+
+function ns.Throttle(frame, interval, fn)
+	local acc = interval
+	frame:SetScript("OnUpdate", function(self, elapsed)
+		acc = acc + elapsed
+		if acc >= interval then
+			acc = 0
+			fn(self)
+		end
+	end)
+end
+
+---------------------------------------------------------------------------
+-- Formatting
+---------------------------------------------------------------------------
+function ns.FmtTime(s)
+	if not s or s <= 0 then return "" end
+	if s >= 3600 then return math.floor(s / 3600) .. "h" end
+	if s >= 60 then return math.floor(s / 60) .. "m" end
+	if s >= 10 then return tostring(math.floor(s)) end
+	return string.format("%.1f", s)
+end
+
+function ns.FmtNum(n)
+	if n >= 1e6 then return string.format("%.1fm", n / 1e6) end
+	if n >= 1e4 then return string.format("%.1fk", n / 1e3) end
+	return BreakUpLargeNumbers and BreakUpLargeNumbers(n) or tostring(n)
+end
+
+-- "Blessing of Might" -> "BoM", "Greater Blessing of Kings" -> "GBoK"
+function ns.Abbrev(name)
+	return (name:gsub("(%a)[%a']*", "%1"):gsub("%s", ""))
+end
+
+---------------------------------------------------------------------------
+-- Secret values: WoW Forever hides some combat numbers from addon logic.
+-- Logic only ever uses ns.clean() values; display passes raw values to
+-- widgets that accept secrets (StatusBar, FontString).
+---------------------------------------------------------------------------
+local issecret = issecretvalue or function() return false end
+ns.IsSecret = issecret
+
+-- The value, or nil if it's a secret we can't use in logic.
+function ns.clean(v)
+	if issecret(v) then return nil end
+	return v
+end
+
+function ns.SetBar(bar, cur, max)
+	if not pcall(bar.SetMinMaxValues, bar, 0, max) then bar:SetMinMaxValues(0, 1) end
+	if not pcall(bar.SetValue, bar, cur) then bar:SetValue(0) end
+end
+
+local function abbr(n)
+	if not issecret(n) then return ns.FmtNum(n) end
+	if AbbreviateNumbers then
+		local ok, s = pcall(AbbreviateNumbers, n)
+		if ok then return s end
+	end
+	return n
+end
+
+-- "cur / max" text that works whether or not the numbers are secret.
+function ns.SetNumText(fs, cur, max)
+	if not issecret(cur) and not issecret(max) then
+		fs:SetText(ns.FmtNum(cur) .. " / " .. ns.FmtNum(max))
+		return
+	end
+	if pcall(fs.SetFormattedText, fs, "%s / %s", abbr(cur), abbr(max)) then return end
+	if pcall(fs.SetText, fs, abbr(cur)) then return end
+	fs:SetText("")
+end
+
+-- Health percent (0-100). Returns value, mode: "plain" (usable in logic),
+-- "secret" (display only) or "none".
+function ns.HealthPercent(unit)
+	local cur, max = ns.clean(UnitHealth(unit)), ns.clean(UnitHealthMax(unit))
+	if cur and max then
+		return (max > 0 and cur / max * 100 or 0), "plain"
+	end
+	if UnitHealthPercent then
+		local curve = CurveConstants and CurveConstants.ScaleTo100
+		local ok, p = pcall(UnitHealthPercent, unit, true, curve)
+		if ok then
+			if issecret(p) then return p, "secret" end
+			if type(p) == "number" then
+				if not curve then p = p * 100 end
+				return p, "plain"
+			end
+		end
+	end
+	return nil, "none"
+end
+
+function ns.SetPctText(fs, unit)
+	local p, mode = ns.HealthPercent(unit)
+	if mode == "plain" then
+		fs:SetText(math.floor(p + 0.5) .. "%")
+	elseif mode == "secret" then
+		if not pcall(fs.SetFormattedText, fs, "%.0f%%", p) then fs:SetText("") end
+	else
+		fs:SetText("")
+	end
+end
+
+---------------------------------------------------------------------------
+-- API compatibility (works on both classic-style and modern clients)
+---------------------------------------------------------------------------
+-- Returns exists, name, icon, duration, expirationTime, source, spellId.
+-- Secret fields come back as nil.
+function ns.Aura(unit, i, filter)
+	local name, icon, duration, exp, src, spellId
+	if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+		local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, filter)
+		if not ok or type(a) ~= "table" then return false end
+		name, icon, duration, exp, src, spellId = a.name, a.icon, a.duration, a.expirationTime, a.sourceUnit, a.spellId
+	elseif UnitAura then
+		name, icon, _, _, duration, exp, src, _, _, spellId = UnitAura(unit, i, filter)
+		if name == nil then return false end
+	else
+		return false
+	end
+	return true, ns.clean(name), icon, ns.clean(duration), ns.clean(exp), ns.clean(src), ns.clean(spellId)
+end
+
+-- First aura on unit for which match(name, source) is true.
+function ns.FindAura(unit, filter, match)
+	for i = 1, 40 do
+		local exists, name, icon, duration, exp, src, spellId = ns.Aura(unit, i, filter)
+		if not exists then return end
+		if name and match(name, src) then
+			return name, icon, duration, exp, src, spellId
+		end
+	end
+end
+
+function ns.SpellIcon(spell)
+	if C_Spell and C_Spell.GetSpellTexture then return C_Spell.GetSpellTexture(spell) end
+	if GetSpellTexture then return GetSpellTexture(spell) end
+end
+
+-- Returns start, duration (raw, possibly secret).
+function ns.SpellCooldown(spell)
+	if C_Spell and C_Spell.GetSpellCooldown then
+		local ok, c = pcall(C_Spell.GetSpellCooldown, spell)
+		if ok and type(c) == "table" then return c.startTime, c.duration end
+		return
+	end
+	if GetSpellCooldown then return GetSpellCooldown(spell) end
+end
+
+-- Returns usable, noMana (nil when unknown/secret).
+function ns.SpellUsable(spell)
+	local ok, u, m
+	if C_Spell and C_Spell.IsSpellUsable then
+		ok, u, m = pcall(C_Spell.IsSpellUsable, spell)
+	elseif IsUsableSpell then
+		ok, u, m = pcall(IsUsableSpell, spell)
+	end
+	if not ok then return true, false end
+	return ns.clean(u), ns.clean(m)
+end
+
+function ns.FreeBagSlots()
+	local free, total = 0, 0
+	local getFree = (C_Container and C_Container.GetContainerNumFreeSlots) or GetContainerNumFreeSlots
+	local getSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+	if not getFree or not getSlots then return 0, 0 end
+	for bag = 0, 4 do
+		free = free + (getFree(bag) or 0)
+		total = total + (getSlots(bag) or 0)
+	end
+	return free, total
+end
+
+function ns.ClassColor(unit)
+	local _, class = UnitClass(unit)
+	local c = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+	if c then return { c.r, c.g, c.b } end
+	return ns.colors.text
+end
+
+---------------------------------------------------------------------------
+-- Startup: build everything once we're out of combat.
+---------------------------------------------------------------------------
+local loader = CreateFrame("Frame")
+loader:RegisterEvent("PLAYER_LOGIN")
+loader:SetScript("OnEvent", function(self, event)
+	if InCombatLockdown() then
+		self:RegisterEvent("PLAYER_REGEN_ENABLED")
+		return
+	end
+	self:UnregisterAllEvents()
+	for _, init in ipairs(ns.inits) do
+		local ok, err = pcall(init)
+		if not ok then
+			print("|cffE8B04AForeverUI|r error: " .. tostring(err))
+		end
+	end
+end)
+
+-- Report exactly which protected action got blocked, if any.
+local watch = CreateFrame("Frame")
+watch:RegisterEvent("ADDON_ACTION_BLOCKED")
+watch:RegisterEvent("ADDON_ACTION_FORBIDDEN")
+local blockedText
+watch:SetScript("OnEvent", function(_, event, addon, func)
+	if addon == ADDON then
+		local msg = "ForeverUI " .. event .. ": " .. tostring(func)
+		print("|cffE8B04A" .. msg .. "|r")
+		if not blockedText then
+			blockedText = UIParent:CreateFontString(nil, "OVERLAY")
+			blockedText:SetFont(ns.font, 16, "OUTLINE")
+			blockedText:SetPoint("TOP", UIParent, "TOP", 0, -140)
+			blockedText:SetTextColor(1, 0.4, 0.35)
+		end
+		blockedText:SetText(msg)
+	end
+end)
+
+SLASH_FOREVERUI1 = "/fui"
+SlashCmdList.FOREVERUI = function()
+	print("|cffE8B04AForeverUI|r loaded. Edit positions in Core.lua (ns.layout), then /reload.")
+end

@@ -1,0 +1,499 @@
+-- ForeverUI: square minimap with zone name and clock above it
+
+local _, ns = ...
+
+-- Iterate a frame's regions/children, skipping forbidden (protected) frames.
+local function safeList(frame, method)
+	if not frame or (frame.IsForbidden and frame:IsForbidden()) then return {} end
+	local ok, t = pcall(function() return { frame[method](frame) } end)
+	return ok and t or {}
+end
+local C = ns.colors
+
+-- Tells other addons (minimap icon libraries) the map is square.
+function GetMinimapShape() return "SQUARE" end
+
+table.insert(ns.inits, function()
+	local SIZE = 220
+
+	Minimap:SetMaskTexture(ns.flat)
+	Minimap:SetSize(SIZE, SIZE)
+	Minimap:ClearAllPoints()
+	Minimap:SetPoint(unpack(ns.layout.minimap))
+	ns.Border(Minimap)
+
+	local bg = Minimap:CreateTexture(nil, "BACKGROUND", nil, -8)
+	bg:SetPoint("TOPLEFT", -1, 1)
+	bg:SetPoint("BOTTOMRIGHT", 1, -1)
+	bg:SetColorTexture(unpack(C.panel))
+
+	for _, name in ipairs({
+		"MinimapBorder", "MinimapBorderTop", "MinimapZoomIn", "MinimapZoomOut",
+		"MiniMapWorldMapButton", "MinimapZoneTextButton", "MinimapToggleButton",
+		"TimeManagerClockButton", "GameTimeFrame", "MinimapCompassTexture",
+	}) do
+		local f = _G[name]
+		if f then
+			if f.UnregisterAllEvents then
+				ns.Kill(f)
+			else
+				f:Hide()
+			end
+		end
+	end
+
+	-- Scroll to zoom
+	Minimap:EnableMouseWheel(true)
+	Minimap:SetScript("OnMouseWheel", function(self, delta)
+		local z = self:GetZoom()
+		if delta > 0 and z < self:GetZoomLevels() - 1 then
+			self:SetZoom(z + 1)
+		elseif delta < 0 and z > 0 then
+			self:SetZoom(z - 1)
+		end
+	end)
+
+	local zone = ns.Text(Minimap, 13)
+	zone:SetPoint("BOTTOMLEFT", Minimap, "TOPLEFT", 0, 8)
+	zone:SetWidth(SIZE - 50)
+	zone:SetWordWrap(false)
+	local clock = ns.Text(Minimap, 12, "RIGHT")
+	clock:SetPoint("BOTTOMRIGHT", Minimap, "TOPRIGHT", 0, 8)
+	clock:SetTextColor(unpack(C.muted))
+
+	local coords = ns.Text(Minimap, 11)
+	coords:SetPoint("BOTTOMLEFT", 6, 6)
+	coords:SetTextColor(unpack(C.muted))
+
+	-- Hide Blizzard's zone-name bar (we show the zone above the map) and
+	-- put the tracking magnifier inline, left of our zone name.
+	local mc = MinimapCluster
+	for _, f in ipairs({ mc and mc.BorderTop, mc and mc.ZoneTextButton, _G.MinimapZoneTextButton, _G.MinimapBorderTop }) do
+		if f then
+			f:SetAlpha(0)
+			if f.EnableMouse then f:EnableMouse(false) end
+		end
+	end
+	local tracking = (mc and mc.Tracking) or _G.MiniMapTracking or _G.MiniMapTrackingFrame
+	local function placeTracking()
+		if not tracking or InCombatLockdown() then return end
+		tracking:ClearAllPoints()
+		tracking:SetPoint("BOTTOMLEFT", Minimap, "TOPLEFT", -2, 3)
+		zone:ClearAllPoints()
+		zone:SetPoint("LEFT", tracking, "RIGHT", 4, 0)
+	end
+	placeTracking()
+	if C_Timer then C_Timer.After(1, placeTracking) end
+
+	-- Anything else Blizzard draws around the minimap (zone box, borders):
+	-- hide it, keeping only the map, the magnifier and the mail/indicator icons.
+	local function stripCluster()
+		if not mc or InCombatLockdown() then return end
+		if tracking and tracking:GetParent() ~= mc and tracking:GetParent() ~= Minimap then tracking:SetParent(mc) end
+		local keep = { Minimap, tracking, mc.IndicatorFrame, mc.InstanceDifficulty, _G.MiniMapMailFrame, _G.MiniMapInstanceDifficulty }
+		local function needed(c)
+			for _, k in pairs(keep) do
+				local p = k
+				while p do
+					if p == c then return true end
+					p = p:GetParent()
+				end
+			end
+			return false
+		end
+		for _, c in ipairs({ mc:GetChildren() }) do
+			if not needed(c) then
+				c:SetAlpha(0)
+				if c.EnableMouse then pcall(c.EnableMouse, c, false) end
+			end
+		end
+		for _, r in ipairs({ mc:GetRegions() }) do r:SetAlpha(0) end
+	end
+	stripCluster()
+	if C_Timer then C_Timer.After(1, stripCluster) end
+
+	-- Hide the game's own decimal coordinate readout (ours is on the map).
+	local hiddenCoords
+	local function sweep(frame, depth)
+		if hiddenCoords or depth > 3 or not frame then return end
+		for _, r in ipairs(safeList(frame, "GetRegions")) do
+			if r ~= coords and r.GetObjectType and r:GetObjectType() == "FontString" then
+				local _, t = pcall(r.GetText, r)
+				if type(t) == "string" and not ns.IsSecret(t) and t:match("^%s*%d+%.%d+,%s*%d+%.%d+%s*$") then
+					local p = r:GetParent()
+					local target = (p and p ~= Minimap and p ~= MinimapCluster and p ~= UIParent) and p or r
+					target:SetAlpha(0)
+					hooksecurefunc(target, "SetAlpha", function(self, a) if a and a > 0 then self:SetAlpha(0) end end)
+					hiddenCoords = target
+					return
+				end
+			end
+		end
+		for _, c in ipairs(safeList(frame, "GetChildren")) do sweep(c, depth + 1) end
+	end
+	if C_Timer then
+		for _, t in ipairs({ 0.5, 2, 5, 10 }) do
+			C_Timer.After(t, function() sweep(MinimapCluster, 0); sweep(UIParent, 0) end)
+		end
+	end
+
+	-- Right-side bars hang below the minimap with a small gap.
+	local function fitRightBars()
+		local rb = ForeverUIBarRight
+		if not rb or InCombatLockdown() then return end
+		local mb, top = Minimap:GetBottom(), UIParent:GetTop()
+		if not mb or not top then return end
+		mb = mb * Minimap:GetEffectiveScale() / UIParent:GetEffectiveScale()
+		rb:ClearAllPoints()
+		rb:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -6, (mb - top) - 24)
+	end
+	fitRightBars()
+	if C_Timer then C_Timer.After(1, fitRightBars) end
+
+	ns.Throttle(CreateFrame("Frame"), 0.5, function()
+		zone:SetText(GetMinimapZoneText())
+		clock:SetText(date("%H:%M"))
+		local x, y
+		if C_Map and C_Map.GetBestMapForUnit then
+			local map = C_Map.GetBestMapForUnit("player")
+			local pos = map and C_Map.GetPlayerMapPosition(map, "player")
+			if pos then x, y = pos:GetXY() end
+		end
+		coords:SetText(x and string.format("%d, %d", x * 100, y * 100) or "")
+	end)
+end)
+
+
+---------------------------------------------------------------------------
+-- Buffs: hidden until you hover where they are.
+---------------------------------------------------------------------------
+table.insert(ns.inits, function()
+	local bf = BuffFrame
+	if not bf then return end
+	ns.Throttle(CreateFrame("Frame"), 0.1, function()
+		local over = false
+		local l, r, t, b = bf:GetLeft(), bf:GetRight(), bf:GetTop(), bf:GetBottom()
+		if l then
+			local x, y = GetCursorPosition()
+			local sc = bf:GetEffectiveScale()
+			x, y = x / sc, y / sc
+			over = x >= l - 12 and x <= r + 12 and y >= b - 12 and y <= t + 12
+		end
+		local want = over and 1 or 0
+		if bf:GetAlpha() ~= want then bf:SetAlpha(want) end
+	end)
+end)
+
+---------------------------------------------------------------------------
+-- Chat: right edge never goes past the action bars or the player frame.
+---------------------------------------------------------------------------
+table.insert(ns.inits, function()
+	local chat = ChatFrame1
+	if not chat then return end
+
+	-- Hide the button column beside chat; anchor chat to the left edge.
+	for _, name in ipairs({
+		"ChatFrame1ButtonFrame", "ChatFrameMenuButton", "ChatFrameChannelButton",
+		"ChatFrameToggleVoiceDeafenButton", "ChatFrameToggleVoiceMuteButton",
+		"QuickJoinToastButton", "FriendsMicroButton", "ChatFrame1ButtonFrameUpButton",
+		"ChatFrame1ButtonFrameDownButton", "ChatFrame1ButtonFrameBottomButton", "SocialsMicroButton",
+	}) do
+		local f = _G[name]
+		if f and not f.fuiMuted then
+			f.fuiMuted = true
+			f:Hide()
+			f:HookScript("OnShow", function(self) self:Hide() end)
+		end
+	end
+
+	-- Pin chat to the bottom-left corner (leaving room for the input box
+	-- and XP bar) and keep its top where it was, so it grows downward.
+	local BOTTOM = 44
+	local chatTop
+	-- Hide all chat tabs; always show the General window.
+	if FCF_SelectDockFrame and GENERAL_CHAT_DOCK then pcall(FCF_SelectDockFrame, chat) end
+	for i = 1, (NUM_CHAT_WINDOWS or 10) do
+		local tab = _G["ChatFrame" .. i .. "Tab"]
+		if tab and not tab.fuiHidden then
+			tab.fuiHidden = true
+			tab:SetAlpha(0)
+			tab:EnableMouse(false)
+			hooksecurefunc(tab, "SetAlpha", function(self, a) if a and a > 0 then self:SetAlpha(0) end end)
+		end
+	end
+
+	local function anchor()
+		local top, bottom, left = chat:GetTop(), chat:GetBottom(), chat:GetLeft()
+		if not top then return end
+		chatTop = chatTop or top
+		if math.abs(bottom - BOTTOM) > 1 or left > 7 then
+			chat:ClearAllPoints()
+			chat:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 6, BOTTOM)
+			chat:SetHeight(chatTop - BOTTOM)
+		end
+	end
+
+	local function cap()
+		anchor()
+		local left = chat:GetLeft()
+		if not left then return end
+		local limit
+		for _, f in ipairs({ ForeverUIBarCenter, ForeverUIPlayer }) do
+			local l = f and f:GetLeft()
+			if l and (not limit or l < limit) then limit = l end
+		end
+		if not limit then return end
+		local maxW = limit - left - 16
+		if maxW > 150 and math.abs(chat:GetWidth() - maxW) > 1 then
+			chat:SetWidth(maxW)
+		end
+	end
+
+	cap()
+	if C_Timer then C_Timer.After(2, cap) end
+	local ev = CreateFrame("Frame")
+	ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+	ev:RegisterEvent("UPDATE_CHAT_WINDOWS")
+	ev:RegisterEvent("DISPLAY_SIZE_CHANGED")
+	ev:RegisterEvent("UI_SCALE_CHANGED")
+	ev:SetScript("OnEvent", function()
+		if C_Timer then C_Timer.After(0.5, cap) else cap() end
+	end)
+	hooksecurefunc(chat, "SetWidth", function(self, w)
+		if self.fuiCapping then return end
+		self.fuiCapping = true
+		cap()
+		self.fuiCapping = nil
+	end)
+end)
+
+---------------------------------------------------------------------------
+-- Shift+L toggles the quest / objective tracker.
+---------------------------------------------------------------------------
+table.insert(ns.inits, function()
+	local tracker = ObjectiveTrackerFrame or WatchFrame or QuestWatchFrame
+	if not tracker then return end
+	local hidden = false
+
+	-- Hide the "All Objectives" / "Quests" header bars; keep just the quest list.
+	local headers = {}
+	local function vanish(f)
+		if not f or f.fuiVanished or not f.SetAlpha then return end
+		f.fuiVanished = true
+		headers[#headers + 1] = f
+		f:SetAlpha(0)
+		if f.EnableMouse then pcall(f.EnableMouse, f, false) end
+		hooksecurefunc(f, "SetAlpha", function(self, a) if a and a > 0 then self:SetAlpha(0) end end)
+	end
+	local function hideHeaders(frame, depth)
+		if not frame or depth > 3 then return end
+		for k, v in pairs(frame) do
+			if (k == "Header" or k == "HeaderMenu") and type(v) == "table" then vanish(v) end
+		end
+		if frame.GetChildren then
+			for _, c in ipairs(safeList(frame, "GetChildren")) do hideHeaders(c, depth + 1) end
+		end
+	end
+	hideHeaders(tracker, 0)
+
+	-- Pin the quest list: top-right just left of the right bars, just below
+	-- the minimap. The hidden headers still take space, so shift up by them.
+	local gap, lastY
+	local function placeTracker()
+		local rb = ForeverUIBarRight
+		if not rb or InCombatLockdown() then return end
+		if not gap then
+			local top = tracker:GetTop()
+			local lowest
+			for _, h in ipairs(headers) do
+				local b = h:IsShown() and h:GetBottom()
+				if top and b and top - b < 120 and (not lowest or b < lowest) then lowest = b end
+			end
+			if top and lowest then gap = top - lowest end
+		end
+		local y = 16 + (gap or 0)
+		local p, rel, _, x, cy = tracker:GetPoint(1)
+		if rel ~= rb or p ~= "TOPRIGHT" or math.abs((cy or 0) - y) > 0.5 or tracker:GetNumPoints() ~= 1 then
+			tracker:ClearAllPoints()
+			tracker:SetPoint("TOPRIGHT", rb, "TOPLEFT", -10, y)
+		end
+	end
+	if C_Timer then C_Timer.After(1.5, placeTracker) end
+	ns.Throttle(CreateFrame("Frame"), 2, function()
+		hideHeaders(tracker, 0)
+		placeTracker()
+	end)
+
+	hooksecurefunc(tracker, "SetAlpha", function(self, a)
+		if hidden and a and a > 0 then self:SetAlpha(0) end
+	end)
+	local function apply()
+		tracker:SetAlpha(hidden and 0 or 1)
+		if not InCombatLockdown() and tracker.EnableMouse then
+			pcall(tracker.EnableMouse, tracker, not hidden)
+		end
+	end
+	local btn = CreateFrame("Button", "ForeverUIQuestToggle", UIParent)
+	btn:SetScript("OnClick", function()
+		hidden = not hidden
+		apply()
+	end)
+	local owner = CreateFrame("Frame")
+	local function bind()
+		if InCombatLockdown() then return end
+		ClearOverrideBindings(owner)
+		SetOverrideBindingClick(owner, true, "SHIFT-L", "ForeverUIQuestToggle")
+	end
+	bind()
+	owner:RegisterEvent("PLAYER_REGEN_ENABLED")
+	owner:SetScript("OnEvent", function() bind(); apply() end)
+end)
+
+---------------------------------------------------------------------------
+-- Chat: drop the "[2. Trade - English 42]" channel tag; tell channels apart
+-- by color instead (Trade keeps its color, General gets a yellower tint).
+---------------------------------------------------------------------------
+local GENERAL_COLOR = { 1.0, 0.9, 0.62 }
+
+table.insert(ns.inits, function()
+	local function hook(cf)
+		if not cf or cf.fuiChannelHook then return end
+		cf.fuiChannelHook = true
+		local orig = cf.AddMessage
+		cf.AddMessage = function(self, text, r, g, b, ...)
+			if type(text) == "string" and not ns.IsSecret(text) then
+				local label = text:match("^|Hchannel:[^|]+|h%[([^%]]*)%]|h")
+				if label then
+					text = text:gsub("^|Hchannel:[^|]+|h%[[^%]]*%]|h%s?", "", 1)
+					if label:find("^%d+%.%s*General") then
+						r, g, b = GENERAL_COLOR[1], GENERAL_COLOR[2], GENERAL_COLOR[3]
+					end
+				end
+			end
+			return orig(self, text, r, g, b, ...)
+		end
+	end
+	for i = 1, (NUM_CHAT_WINDOWS or 10) do hook(_G["ChatFrame" .. i]) end
+end)
+
+---------------------------------------------------------------------------
+-- Chat input box: invisible until you press Enter to type.
+---------------------------------------------------------------------------
+table.insert(ns.inits, function()
+	for i = 1, (NUM_CHAT_WINDOWS or 10) do
+		local eb = _G["ChatFrame" .. i .. "EditBox"]
+		if eb and not eb.fuiHidden then
+			eb.fuiHidden = true
+			local function sync() eb:SetAlpha(eb:HasFocus() and 1 or 0) end
+			eb:HookScript("OnEditFocusGained", sync)
+			eb:HookScript("OnEditFocusLost", sync)
+			eb:HookScript("OnShow", sync)
+			-- Blizzard re-fades the box after you send a message; keep it hidden.
+			hooksecurefunc(eb, "SetAlpha", function(self, a)
+				if a and a > 0 and not self:HasFocus() then self:SetAlpha(0) end
+			end)
+			ns.Throttle(CreateFrame("Frame"), 0.2, function()
+				local want = eb:HasFocus() and 1 or 0
+				if eb:GetAlpha() ~= want then eb:SetAlpha(want) end
+			end)
+			sync()
+		end
+	end
+end)
+
+---------------------------------------------------------------------------
+-- Damage meter: its whole title row ("Damage Done" + C / gear / minimize)
+-- only shows while you hover over that row.
+---------------------------------------------------------------------------
+table.insert(ns.inits, function()
+	local row, zoneTop, zoneBottom, zoneLeft, zoneRight, meterWin
+	local meterHidden = false
+
+	local function collect(win, title)
+		local tTop, tBottom = title:GetTop(), title:GetBottom()
+		if not tTop then return end
+		local mid = (tTop + tBottom) / 2
+		local items = {}
+		local function consider(r)
+			if r == win then return end
+			local t, b = r:GetTop(), r:GetBottom()
+			if t and b and t - b < 45 and b <= mid + 4 and t >= mid - 4 then items[#items + 1] = r end
+		end
+		for _, r in ipairs(safeList(win, "GetRegions")) do consider(r) end
+		for _, c in ipairs(safeList(win, "GetChildren")) do
+			consider(c)
+			-- one level deeper (header container children)
+			local ct, cb = c:GetTop(), c:GetBottom()
+			if ct and cb and ct - cb >= 45 then
+				for _, cc in ipairs(safeList(c, "GetChildren")) do consider(cc) end
+			end
+		end
+		row = items
+		meterWin = win
+		hooksecurefunc(win, "SetAlpha", function(self, a)
+			if meterHidden and a and a > 0 then self:SetAlpha(0) end
+		end)
+		zoneLeft, zoneRight = win:GetLeft(), win:GetRight()
+		zoneTop, zoneBottom = tTop + 6, tBottom - 6
+	end
+
+	local function find(frame, depth)
+		if row or not frame or depth > 5 then return end
+		for _, r in ipairs(safeList(frame, "GetRegions")) do
+			if r.GetObjectType and r:GetObjectType() == "FontString" then
+				local _, t = pcall(r.GetText, r)
+				if type(t) == "string" and not ns.IsSecret(t) and (t == "Damage Done" or t == "Healing Done") then
+					-- The meter window: highest ancestor under UIParent.
+					local win = r:GetParent()
+					while win:GetParent() and win:GetParent() ~= UIParent do win = win:GetParent() end
+					collect(win, r)
+					return
+				end
+			end
+		end
+		for _, c in ipairs(safeList(frame, "GetChildren")) do find(c, depth + 1) end
+	end
+
+	ns.ToggleMeter = function()
+		if not meterWin then return end
+		meterHidden = not meterHidden
+		meterWin:SetAlpha(meterHidden and 0 or 1)
+		if not InCombatLockdown() and meterWin.EnableMouse then
+			pcall(meterWin.EnableMouse, meterWin, not meterHidden)
+		end
+	end
+
+	local tries = 0
+	ns.Throttle(CreateFrame("Frame"), 0.05, function()
+		if not row then
+			tries = tries + 1
+			if tries % 40 == 1 then find(UIParent, 0) end
+			return
+		end
+		local x, y = GetCursorPosition()
+		local sc = UIParent:GetEffectiveScale()
+		x, y = x / sc, y / sc
+		local over = not meterHidden and zoneLeft and x >= zoneLeft and x <= zoneRight and y >= zoneBottom and y <= zoneTop
+		local want = over and 1 or 0
+		for _, r in ipairs(row) do
+			if r:GetAlpha() ~= want then r:SetAlpha(want) end
+		end
+	end)
+end)
+
+-- Shift+V shows / hides the damage meter.
+table.insert(ns.inits, function()
+	local btn = CreateFrame("Button", "ForeverUIMeterToggle", UIParent)
+	btn:SetScript("OnClick", function()
+		if ns.ToggleMeter then ns.ToggleMeter() end
+	end)
+	local owner = CreateFrame("Frame")
+	local function bind()
+		if InCombatLockdown() then return end
+		ClearOverrideBindings(owner)
+		SetOverrideBindingClick(owner, true, "SHIFT-V", "ForeverUIMeterToggle")
+	end
+	bind()
+	owner:RegisterEvent("PLAYER_REGEN_ENABLED")
+	owner:SetScript("OnEvent", bind)
+end)

@@ -1,0 +1,562 @@
+-- ForeverUI: our own action bars.
+-- WoW Forever blocks addons from moving Blizzard's bars, so we build secure
+-- action buttons of our own on the same action slots, take over their key
+-- bindings, and make Blizzard's bars invisible and click-through.
+
+local _, ns = ...
+local C = ns.colors
+
+local SIZE, GAP = 40, 4      -- center stack
+local RSIZE = 30             -- right-side columns
+
+-- Center stack, bottom row first. Right columns, outermost first.
+local CENTER = {
+	{ slot = 1,  bind = "ACTIONBUTTON%d" },          -- main bar
+	{ slot = 61, bind = "MULTIACTIONBAR1BUTTON%d" }, -- bottom left
+	{ slot = 49, bind = "MULTIACTIONBAR2BUTTON%d" }, -- bottom right
+}
+local RIGHT = {
+	{ slot = 25, bind = "MULTIACTIONBAR3BUTTON%d" }, -- right
+	{ slot = 37, bind = "MULTIACTIONBAR4BUTTON%d" }, -- right 2
+}
+
+local buttons = {}
+
+---------------------------------------------------------------------------
+-- API shims (C_ActionBar on modern clients, globals on older ones)
+---------------------------------------------------------------------------
+local AB = C_ActionBar or {}
+local function call(modern, legacy, ...)
+	local fn = modern or legacy
+	if not fn then return end
+	local ok, a, b, c = pcall(fn, ...)
+	if ok then return a, b, c end
+end
+local function hasAction(s) return ns.clean(call(AB.HasAction, HasAction, s)) end
+local function actionTexture(s) return call(AB.GetActionTexture, GetActionTexture, s) end
+local function actionCooldown(s)
+	local a, b = call(AB.GetActionCooldown, GetActionCooldown, s)
+	if type(a) == "table" then return a.startTime, a.duration end
+	return a, b
+end
+local function usableAction(s) return call(AB.IsUsableAction, IsUsableAction, s) end
+local function inRangeAction(s) return call(AB.IsActionInRange, IsActionInRange, s) end
+local function currentAction(s) return call(AB.IsCurrentAction, IsCurrentAction, s) end
+local function actionCount(s) return call(AB.GetActionCount, GetActionCount, s) end
+local function stackable(s)
+	return ns.clean(call(AB.IsConsumableAction, IsConsumableAction, s)) or ns.clean(call(AB.IsStackableAction, IsStackableAction, s))
+end
+
+local function ShortKey(key)
+	if not key then return "" end
+	key = key:gsub("SHIFT%-", "s"):gsub("CTRL%-", "c"):gsub("ALT%-", "a"):gsub("META%-", "m")
+	key = key:gsub("MOUSEWHEELUP", "WU"):gsub("MOUSEWHEELDOWN", "WD"):gsub("BUTTON", "M"):gsub("NUMPAD", "N")
+	return key
+end
+
+---------------------------------------------------------------------------
+-- Button
+---------------------------------------------------------------------------
+local function MakeButton(parent, name, slot, size, bindCmd)
+	local b = CreateFrame("Button", name, parent, "SecureActionButtonTemplate")
+	b:SetSize(size, size)
+	b:SetAttribute("type", "action")
+	b:SetAttribute("action", slot)
+	b:RegisterForClicks("AnyUp", "AnyDown")
+	b:RegisterForDrag("LeftButton")
+	b.slot, b.bindCmd = slot, bindCmd
+
+	local bg = b:CreateTexture(nil, "BACKGROUND")
+	bg:SetAllPoints()
+	bg:SetColorTexture(unpack(C.panel))
+
+	b.icon = b:CreateTexture(nil, "ARTWORK")
+	b.icon:SetPoint("TOPLEFT", 1, -1)
+	b.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+	b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+	b.cd = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
+	b.cd:SetAllPoints(b.icon)
+	if b.cd.SetHideCountdownNumbers then b.cd:SetHideCountdownNumbers(false) end
+
+	local over = CreateFrame("Frame", nil, b)
+	over:SetAllPoints()
+	over:SetFrameLevel(b.cd:GetFrameLevel() + 2)
+	b.hotkey = ns.Text(over, 10, "RIGHT")
+	b.hotkey:SetPoint("TOPRIGHT", -2, -3)
+	b.count = ns.Text(over, 11, "RIGHT")
+	b.count:SetPoint("BOTTOMRIGHT", -2, 2)
+
+	ns.Border(b, { 0, 0, 0, 0.6 })
+
+	local hl = b:CreateTexture(nil, "HIGHLIGHT")
+	hl:SetAllPoints()
+	hl:SetColorTexture(1, 1, 1, 0.15)
+
+	b:SetScript("OnEnter", function(self)
+		if hasAction(self.slot) then
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:SetAction(self.slot)
+			GameTooltip:Show()
+		end
+	end)
+	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	-- Drag spells off with Shift (like locked Blizzard bars); drop spells on.
+	b:SetScript("OnDragStart", function(self)
+		if InCombatLockdown() then return end
+		if IsShiftKeyDown() or not GetCVarBool("lockActionBars") then PickupAction(self.slot) end
+	end)
+	b:SetScript("OnReceiveDrag", function(self)
+		if not InCombatLockdown() then PlaceAction(self.slot) end
+	end)
+
+	table.insert(buttons, b)
+	return b
+end
+
+local function UpdateButton(b)
+	local s = b.slot
+	if not hasAction(s) then
+		b.icon:Hide()
+		b.count:SetText("")
+		b.cd:SetCooldown(0, 0)
+		ns.SetBorderColor(b, { 0, 0, 0, 0.6 })
+		return
+	end
+	b.icon:SetTexture(actionTexture(s))
+	b.icon:Show()
+
+	local start, dur = actionCooldown(s)
+	if not pcall(b.cd.SetCooldown, b.cd, start, dur) then b.cd:SetCooldown(0, 0) end
+
+	if stackable(s) then
+		local n = actionCount(s)
+		if not pcall(b.count.SetText, b.count, n) then b.count:SetText("") end
+	else
+		b.count:SetText("")
+	end
+
+	local usable, noMana = usableAction(s)
+	usable, noMana = ns.clean(usable), ns.clean(noMana)
+	if usable == nil then usable = true end
+	local inRange = ns.clean(inRangeAction(s))
+	if inRange == false or inRange == 0 then
+		b.icon:SetVertexColor(0.85, 0.3, 0.3)
+	elseif noMana then
+		b.icon:SetVertexColor(0.4, 0.5, 1)
+	elseif not usable then
+		b.icon:SetVertexColor(0.4, 0.4, 0.4)
+	else
+		b.icon:SetVertexColor(1, 1, 1)
+	end
+
+	ns.SetBorderColor(b, ns.clean(currentAction(s)) and C.accent or { 0, 0, 0, 0.6 })
+end
+
+---------------------------------------------------------------------------
+-- Key bindings: whatever keys you bound to Blizzard's bars now press ours.
+---------------------------------------------------------------------------
+local binder = CreateFrame("Frame")
+local lastSig
+
+local function Bind()
+	if InCombatLockdown() then binder.pending = true return end
+	local parts = {}
+	for _, b in ipairs(buttons) do
+		local k1, k2 = GetBindingKey(b.bindCmd)
+		b.k1, b.k2 = k1, k2
+		parts[#parts + 1] = tostring(k1) .. "," .. tostring(k2)
+	end
+	local sig = table.concat(parts, ";")
+	if sig == lastSig then return end
+	lastSig = sig
+	ClearOverrideBindings(binder)
+	for _, b in ipairs(buttons) do
+		for _, k in ipairs({ b.k1, b.k2 }) do
+			if k then SetOverrideBindingClick(binder, true, k, b:GetName(), "LeftButton") end
+		end
+		b.hotkey:SetText(ShortKey(b.k1))
+	end
+end
+
+binder:RegisterEvent("UPDATE_BINDINGS")
+binder:RegisterEvent("PLAYER_REGEN_ENABLED")
+binder:SetScript("OnEvent", function(self, event)
+	if event == "PLAYER_REGEN_ENABLED" and not self.pending then return end
+	self.pending = nil
+	if #buttons > 0 then Bind() end
+end)
+
+---------------------------------------------------------------------------
+-- Make Blizzard's bars, micro menu and bag bar invisible and click-through.
+---------------------------------------------------------------------------
+local function Vanish(f)
+	if not f or f.fuiVanished then return end
+	f.fuiVanished = true
+	f:SetAlpha(0)
+	hooksecurefunc(f, "SetAlpha", function(self, a)
+		if a and a > 0 then self:SetAlpha(0) end
+	end)
+end
+
+local function NoMouse(f)
+	if f and f.EnableMouse then pcall(f.EnableMouse, f, false) end
+end
+
+local function HideBlizzard()
+	for _, name in ipairs({
+		"MainMenuBar", "MainActionBar", "MainMenuBarArtFrame",
+		"MultiBarBottomLeft", "MultiBarBottomRight", "MultiBarRight", "MultiBarLeft",
+		"MultiBar5", "MultiBar6", "MultiBar7",
+		"MicroMenuContainer", "MicroMenu", "MicroButtonAndBagsBar", "BagsBar",
+		"StatusTrackingBarManager", "MainStatusTrackingBarContainer", "SecondaryStatusTrackingBarContainer",
+		"MainMenuExpBar", "ReputationWatchBar", "MainMenuBarMaxLevelBar",
+		"StanceBar", "StanceBarFrame", "ShapeshiftBarFrame",
+	}) do
+		Vanish(_G[name])
+	end
+	-- Paladin auras on the stance bar: replaced by the aura picker.
+	for i = 1, 10 do
+		for _, prefix in ipairs({ "StanceButton", "ShapeshiftButton" }) do
+			local b = _G[prefix .. i]
+			Vanish(b); NoMouse(b)
+		end
+	end
+
+	for _, prefix in ipairs({
+		"ActionButton", "MultiBarBottomLeftButton", "MultiBarBottomRightButton",
+		"MultiBarRightButton", "MultiBarLeftButton",
+	}) do
+		for i = 1, 12 do NoMouse(_G[prefix .. i]) end
+	end
+
+	-- Micro menu + bags: invisible, no mouse. Key bindings (C, B, P, L...) still work.
+	local micro = MICRO_BUTTONS or {
+		"CharacterMicroButton", "SpellbookMicroButton", "TalentMicroButton", "AchievementMicroButton",
+		"QuestLogMicroButton", "SocialsMicroButton", "GuildMicroButton", "LFGMicroButton",
+		"CollectionsMicroButton", "EJMicroButton", "WorldMapMicroButton", "StoreMicroButton",
+		"MainMenuMicroButton", "HelpMicroButton",
+	}
+	for _, name in ipairs(micro) do
+		local m = _G[name]
+		Vanish(m); NoMouse(m)
+	end
+	for _, name in ipairs({ "BagBarExpandToggle" }) do
+		local b = _G[name]
+		Vanish(b); NoMouse(b)
+	end
+end
+
+---------------------------------------------------------------------------
+-- Build
+---------------------------------------------------------------------------
+table.insert(ns.inits, function()
+	-- 3 stacked bars in the middle
+	local center = CreateFrame("Frame", "ForeverUIBarCenter", UIParent)
+	center:SetSize(12 * SIZE + 11 * GAP, #CENTER * SIZE + (#CENTER - 1) * GAP)
+	center:SetPoint(unpack(ns.layout.actionbar))
+	center:SetFrameStrata("MEDIUM")
+	center:SetFrameLevel(20)
+	for r, def in ipairs(CENTER) do
+		for i = 1, 12 do
+			local b = MakeButton(center, "ForeverUIBar" .. r .. "Button" .. i, def.slot + i - 1, SIZE, def.bind:format(i))
+			b:SetPoint("BOTTOMLEFT", (i - 1) * (SIZE + GAP), (r - 1) * (SIZE + GAP))
+		end
+	end
+
+	-- 2 columns on the right
+	local right = CreateFrame("Frame", "ForeverUIBarRight", UIParent)
+	right:SetSize(#RIGHT * RSIZE + (#RIGHT - 1) * GAP, 12 * RSIZE + 11 * GAP)
+	right:SetPoint(unpack(ns.layout.rightbars))
+	right:SetFrameStrata("MEDIUM")
+	right:SetFrameLevel(20)
+	for c, def in ipairs(RIGHT) do
+		for i = 1, 12 do
+			local b = MakeButton(right, "ForeverUIBarRight" .. c .. "Button" .. i, def.slot + i - 1, RSIZE, def.bind:format(i))
+			b:SetPoint("TOPRIGHT", -(c - 1) * (RSIZE + GAP), -(i - 1) * (RSIZE + GAP))
+		end
+	end
+
+	HideBlizzard()
+	Bind()
+
+	ns.Throttle(center, 0.15, function()
+		for _, b in ipairs(buttons) do UpdateButton(b) end
+	end)
+end)
+
+
+-- True when the cursor is over region r (frame or font string), with padding.
+local function mouseIn(r, pad)
+	local l, rt, t, b = r:GetLeft(), r:GetRight(), r:GetTop(), r:GetBottom()
+	if not l then return false end
+	local x, y = GetCursorPosition()
+	local sc = r:GetEffectiveScale()
+	x, y = x / sc, y / sc
+	pad = pad or 0
+	return x >= l - pad and x <= rt + pad and y >= b - pad and y <= t + pad
+end
+
+-- Show r only while the cursor is over area (defaults to r itself).
+local function hoverReveal(r, pad, area)
+	r:SetAlpha(0)
+	ns.Throttle(CreateFrame("Frame"), 0.05, function()
+		local want = mouseIn(area or r, pad) and 1 or 0
+		if r:GetAlpha() ~= want then r:SetAlpha(want) end
+	end)
+end
+
+---------------------------------------------------------------------------
+-- Info line, bottom right
+---------------------------------------------------------------------------
+table.insert(ns.inits, function()
+	local info = ns.Text(UIParent, 12, "RIGHT")
+	info:SetPoint(unpack(ns.layout.info))
+	info:SetTextColor(unpack(C.muted))
+	hoverReveal(info, 10)
+	ns.Throttle(CreateFrame("Frame"), 1, function()
+		local free, total = ns.FreeBagSlots()
+		local money = GetMoney()
+		local g, s = math.floor(money / 10000), math.floor((money % 10000) / 100)
+		local _, _, home, world = GetNetStats()
+		info:SetText(string.format("Bags %d/%d   |cffE8C55A%dg %ds|r   %d ms   %d fps",
+			total - free, total, g, s, math.max(home or 0, world or 0), math.floor(GetFramerate())))
+	end)
+end)
+
+---------------------------------------------------------------------------
+-- XP bar along the bottom edge
+---------------------------------------------------------------------------
+table.insert(ns.inits, function()
+	local holder = CreateFrame("Frame", "ForeverUIXP", UIParent)
+	local center = ForeverUIBarCenter
+	if center then
+		-- Same width as the center action bars, just beneath them.
+		holder:SetPoint("TOPLEFT", center, "BOTTOMLEFT", 0, -4)
+		holder:SetPoint("TOPRIGHT", center, "BOTTOMRIGHT", 0, -4)
+	else
+		holder:SetPoint("BOTTOMLEFT")
+		holder:SetPoint("BOTTOMRIGHT")
+	end
+	holder:SetHeight(10)
+	local bg = holder:CreateTexture(nil, "BACKGROUND")
+	bg:SetAllPoints()
+	bg:SetColorTexture(0.05, 0.06, 0.08, 1)
+
+	local rested = CreateFrame("StatusBar", nil, holder)
+	rested:SetAllPoints()
+	rested:SetStatusBarTexture(ns.flat)
+	rested:SetStatusBarColor(C.rested[1], C.rested[2], C.rested[3], 0.4)
+
+	local f = CreateFrame("StatusBar", nil, holder)
+	f:SetAllPoints()
+	f:SetFrameLevel(rested:GetFrameLevel() + 1)
+	f:SetStatusBarTexture(ns.flat)
+	f:SetStatusBarColor(unpack(C.xp))
+
+	local txt = ns.Text(f, 10, "CENTER")
+	txt:SetPoint("CENTER")
+	hoverReveal(txt, 6, holder)  -- bar always visible; numbers on hover
+
+	ns.Throttle(holder, 0.5, function()
+		local maxLvl = (GetMaxPlayerLevel and GetMaxPlayerLevel()) or 60
+		if UnitLevel("player") >= maxLvl then holder:Hide(); return end
+		local cur, max = ns.clean(UnitXP("player")), ns.clean(UnitXPMax("player"))
+		if not cur or not max then return end
+		local rest = ns.clean(GetXPExhaustion()) or 0
+		f:SetMinMaxValues(0, max)
+		f:SetValue(cur)
+		rested:SetMinMaxValues(0, max)
+		rested:SetValue(math.min(cur + rest, max))
+		local pct = max > 0 and math.floor(cur / max * 100) or 0
+		local rpct = max > 0 and math.floor(rest / max * 100) or 0
+		txt:SetText("XP " .. pct .. "%" .. (rpct > 0 and ("  ·  Rested " .. rpct .. "%") or ""))
+	end)
+end)
+
+---------------------------------------------------------------------------
+-- Micro-menu reminder popups ("unopened item in your collection" etc.)
+-- point at buttons we've hidden, so suppress them.
+---------------------------------------------------------------------------
+table.insert(ns.inits, function()
+	local function kill(f)
+		if not f or f.fuiMuted then return end
+		f.fuiMuted = true
+		f:Hide()
+		f:HookScript("OnShow", function(self) self:Hide() end)
+	end
+
+	for name, obj in pairs(_G) do
+		if type(name) == "string" and name:find("MicroButtonAlert$") and type(obj) == "table" and obj.Hide then
+			kill(obj)
+		end
+	end
+
+	local function isMicro(region)
+		local n = region and region.GetName and region:GetName()
+		return n and (n:find("MicroButton") or n:find("MicroMenu") or n:find("BagsBar") or n:find("Backpack")) and true or false
+	end
+
+	-- Blizzard shows these as HelpTips anchored to a micro button.
+	local function sweep()
+		if not (HelpTip and HelpTip.framePool and HelpTip.framePool.EnumerateActive) then return end
+		local doomed = {}
+		for tip in HelpTip.framePool:EnumerateActive() do
+			if isMicro(tip.relativeRegion) or isMicro(tip.owner) or isMicro(tip:GetParent()) then
+				doomed[#doomed + 1] = tip
+			end
+		end
+		for _, tip in ipairs(doomed) do
+			local text = tip.info and tip.info.text
+			if not (text and pcall(HelpTip.Hide, HelpTip, tip.owner or UIParent, text)) then tip:Hide() end
+			if tip:IsShown() then tip:Hide() end
+		end
+	end
+
+	if MainMenuMicroButton_ShowAlert then
+		hooksecurefunc("MainMenuMicroButton_ShowAlert", function() sweep() end)
+	end
+	if HelpTip and HelpTip.Show then
+		hooksecurefunc(HelpTip, "Show", function() sweep() end)
+	end
+	sweep()
+	ns.Throttle(CreateFrame("Frame"), 1, sweep)
+end)
+
+---------------------------------------------------------------------------
+-- Bags: your bag key opens ALL bags, and while they're open a bag bar shows
+-- at the bottom right so you can swap bags.
+---------------------------------------------------------------------------
+local BAG_SLOTS = {
+	"MainMenuBarBackpackButton", "CharacterBag0Slot", "CharacterBag1Slot",
+	"CharacterBag2Slot", "CharacterBag3Slot", "CharacterReagentBag0Slot", "KeyRingButton",
+}
+
+table.insert(ns.inits, function()
+	local bar = CreateFrame("Frame", "ForeverUIBagBar", UIParent)
+	bar:SetPoint(unpack(ns.layout.bagbar))
+	bar:SetFrameStrata("HIGH")
+	local bg = bar:CreateTexture(nil, "BACKGROUND")
+	bg:SetPoint("TOPLEFT", -6, 6)
+	bg:SetPoint("BOTTOMRIGHT", 6, -6)
+	bg:SetColorTexture(0.05, 0.06, 0.08, 0.9)
+	ns.Border(bar)
+	bar:Hide()
+
+	local SZ, GP = 36, 6
+	local slots = {}
+	for _, name in ipairs(BAG_SLOTS) do
+		local b = _G[name]
+		if b then slots[#slots + 1] = b end
+	end
+	bar:SetSize(math.max(1, #slots * SZ + (#slots - 1) * GP), SZ)
+
+	local function place()
+		for i = #slots, 1, -1 do
+			local b = slots[i]
+			if b:GetParent() ~= bar then b:SetParent(bar) end
+			b:SetScale(1)
+			b:ClearAllPoints()
+			-- Backpack on the right, bags to its left (Blizzard order).
+			b:SetPoint("RIGHT", bar, "RIGHT", -(i - 1) * (SZ + GP), 0)
+			b:SetSize(SZ, SZ)
+			b:SetAlpha(1)
+			if b.EnableMouse then b:EnableMouse(true) end
+			b:Show()
+		end
+	end
+	place()
+
+	-- Show the bar whenever any bag is open.
+	local function anyBagOpen()
+		if ContainerFrameCombinedBags and ContainerFrameCombinedBags:IsShown() then return true end
+		for i = 1, (NUM_CONTAINER_FRAMES or 13) do
+			local cf = _G["ContainerFrame" .. i]
+			if cf and cf:IsShown() then return true end
+		end
+		return false
+	end
+	-- Line the open bag windows' right edge up with the bag bar's.
+	local function alignBags()
+		if InCombatLockdown() or not bar:IsShown() then return end
+		local target = bar:GetRight()
+		if not target then return end
+		target = target + 6
+		local frames, maxRight = {}, nil
+		local function visibleRight(cf)
+			-- The frame has transparent padding; its close button marks the art's edge.
+			local cb = cf.CloseButton or (cf:GetName() and _G[cf:GetName() .. "CloseButton"])
+			local r = cb and cb:IsShown() and cb:GetRight()
+			if r then return r * cb:GetEffectiveScale() / UIParent:GetEffectiveScale() + 3 end
+			return cf:GetRight() * cf:GetEffectiveScale() / UIParent:GetEffectiveScale()
+		end
+		local function consider(cf)
+			if cf and cf:IsShown() and cf:GetRight() then
+				frames[#frames + 1] = cf
+				local r = visibleRight(cf)
+				if not maxRight or r > maxRight then maxRight = r end
+			end
+		end
+		consider(ContainerFrameCombinedBags)
+		for i = 1, (NUM_CONTAINER_FRAMES or 13) do consider(_G["ContainerFrame" .. i]) end
+		if not maxRight then return end
+		local delta = target - maxRight
+		if math.abs(delta) < 0.5 then return end
+		local isBag = {}
+		for _, cf in ipairs(frames) do isBag[cf] = true end
+		for _, cf in ipairs(frames) do
+			for p = 1, cf:GetNumPoints() do
+				local point, rel, relPoint, x, y = cf:GetPoint(p)
+				if type(rel) == "string" then rel = _G[rel] end
+				-- Shift only frames anchored to something other than another bag
+				-- (the column heads); the rest follow them.
+				if not isBag[rel] then
+					local sc = cf:GetEffectiveScale() / UIParent:GetEffectiveScale()
+					cf:SetPoint(point, rel or UIParent, relPoint, (x or 0) + delta / sc, y or 0)
+				end
+			end
+		end
+	end
+
+	ns.Throttle(CreateFrame("Frame"), 0.1, function()
+		local open = anyBagOpen()
+		if open and not bar:IsShown() then
+			place()
+			bar:Show()
+		elseif not open and bar:IsShown() then
+			bar:Hide()
+		end
+		if open then alignBags() end
+	end)
+
+	-- Your bag keys (Open All Bags / Toggle Backpack) now toggle all bags.
+	local toggle = CreateFrame("Button", "ForeverUIBagToggle", UIParent)
+	toggle:SetScript("OnClick", function()
+		if ToggleAllBags then
+			ToggleAllBags()
+		elseif anyBagOpen() then
+			CloseAllBags()
+		else
+			OpenAllBags()
+		end
+	end)
+
+	local owner = CreateFrame("Frame")
+	local last
+	local function bind()
+		if InCombatLockdown() then return end
+		local keys = {}
+		for _, cmd in ipairs({ "OPENALLBAGS", "TOGGLEBACKPACK" }) do
+			for _, k in ipairs({ GetBindingKey(cmd) }) do keys[#keys + 1] = k end
+		end
+		local sig = table.concat(keys, ",")
+		if sig == last then return end
+		last = sig
+		ClearOverrideBindings(owner)
+		for _, k in ipairs(keys) do SetOverrideBindingClick(owner, false, k, "ForeverUIBagToggle") end
+	end
+	bind()
+	owner:RegisterEvent("UPDATE_BINDINGS")
+	owner:RegisterEvent("PLAYER_REGEN_ENABLED")
+	owner:SetScript("OnEvent", bind)
+end)

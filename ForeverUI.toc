@@ -1,0 +1,12 @@
+## Interface: 16001, 16002, 16003
+## Title: |cffE8B04AForeverUI|r
+## Notes: Clean flat UI for WoW Forever, built for Retribution Paladin.
+## Author: you
+## Version: 0.1.0
+
+Core.lua
+Units.lua
+Combat.lua
+Party.lua
+Bars.lua
+Minimap.lua
