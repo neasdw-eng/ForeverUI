@@ -649,7 +649,7 @@ table.insert(ns.inits, function()
 		end
 	end
 
-	ns.Throttle(CreateFrame("Frame"), 0.1, function()
+	local function sync()
 		local open = anyBagOpen()
 		if open and not bar:IsShown() then
 			place()
@@ -658,7 +658,20 @@ table.insert(ns.inits, function()
 			bar:Hide()
 		end
 		if open then alignBags() end
-	end)
+	end
+
+	-- Align in the same frame Blizzard positions the bags, so they never
+	-- appear in the old spot first. The timer below is only a safety net.
+	if UpdateContainerFrameAnchors then hooksecurefunc("UpdateContainerFrameAnchors", sync) end
+	local function hookShow(cf)
+		if cf and not cf.fuiAlignHook then
+			cf.fuiAlignHook = true
+			cf:HookScript("OnShow", sync)
+		end
+	end
+	hookShow(ContainerFrameCombinedBags)
+	for i = 1, (NUM_CONTAINER_FRAMES or 13) do hookShow(_G["ContainerFrame" .. i]) end
+	ns.Throttle(CreateFrame("Frame"), 0.1, sync)
 
 	-- Your bag keys (Open All Bags / Toggle Backpack) now toggle all bags.
 	local toggle = CreateFrame("Button", "ForeverUIBagToggle", UIParent)
