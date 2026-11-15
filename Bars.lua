@@ -10,10 +10,15 @@ local SIZE, GAP = 40, 4      -- center stack
 local RSIZE = 30             -- right-side columns
 
 -- Center stack, bottom row first. Right columns, outermost first.
+-- Each row: the action slots it shows and the keys that press them.
+-- Slots chosen so spells keep their keys (sQ..sT -> Shift+Q..T, s1..s5 ->
+-- Shift+1..5); spells that were on 7 8 9 0 - = now sit on Shift+A..H.
+local CENTER_WIDTH = 6
 local CENTER = {
-	{ slot = 1,  bind = "ACTIONBUTTON%d" },          -- main bar
-	{ slot = 61, bind = "MULTIACTIONBAR1BUTTON%d" }, -- bottom left
-	{ slot = 49, bind = "MULTIACTIONBAR2BUTTON%d" }, -- bottom right
+	{ slots = { 1, 2, 3, 4, 5, 6 },          keys = { "1", "2", "3", "4", "5", "6" } },
+	{ slots = { 7, 8, 9, 10, 11, 12 },       keys = { "SHIFT-A", "SHIFT-S", "SHIFT-D", "SHIFT-F", "SHIFT-G", "SHIFT-H" } },
+	{ slots = { 61, 62, 63, 64, 65, 72 },    keys = { "SHIFT-Q", "SHIFT-W", "SHIFT-E", "SHIFT-R", "SHIFT-T", "SHIFT-Y" } },
+	{ slots = { 66, 67, 68, 69, 70, 71 },    keys = { "SHIFT-1", "SHIFT-2", "SHIFT-3", "SHIFT-4", "SHIFT-5", "SHIFT-6" } },
 }
 local RIGHT = {
 	{ slot = 25, bind = "MULTIACTIONBAR3BUTTON%d" }, -- right
@@ -211,7 +216,8 @@ local function Bind()
 	if InCombatLockdown() then binder.pending = true return end
 	local parts = {}
 	for _, b in ipairs(buttons) do
-		local k1, k2 = GetBindingKey(b.bindCmd)
+		local k1, k2
+		if b.fixedKey then k1 = b.fixedKey else k1, k2 = GetBindingKey(b.bindCmd) end
 		b.k1, b.k2 = k1, k2
 		parts[#parts + 1] = tostring(k1) .. "," .. tostring(k2)
 	end
@@ -357,15 +363,16 @@ ns.Throttle(cursorWatch, 0.1, syncArrangeMode)
 -- Build
 ---------------------------------------------------------------------------
 table.insert(ns.inits, function()
-	-- 3 stacked bars in the middle
+	-- 4 stacked bars in the middle, 6 wide
 	local center = CreateFrame("Frame", "ForeverUIBarCenter", UIParent)
-	center:SetSize(12 * SIZE + 11 * GAP, #CENTER * SIZE + (#CENTER - 1) * GAP)
+	center:SetSize(CENTER_WIDTH * SIZE + (CENTER_WIDTH - 1) * GAP, #CENTER * SIZE + (#CENTER - 1) * GAP)
 	center:SetPoint(unpack(ns.layout.actionbar))
 	center:SetFrameStrata("HIGH")
 	center:SetFrameLevel(20)
 	for r, def in ipairs(CENTER) do
-		for i = 1, 12 do
-			local b = MakeButton(center, "ForeverUIBar" .. r .. "Button" .. i, def.slot + i - 1, SIZE, def.bind:format(i))
+		for i = 1, CENTER_WIDTH do
+			local b = MakeButton(center, "ForeverUIBar" .. r .. "Button" .. i, def.slots[i], SIZE, nil)
+			b.fixedKey = def.keys[i]
 			b:SetPoint("BOTTOMLEFT", (i - 1) * (SIZE + GAP), (r - 1) * (SIZE + GAP))
 		end
 	end

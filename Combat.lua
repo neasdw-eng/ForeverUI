@@ -125,6 +125,7 @@ local TRACKED = {
 	"Lay on Hands",
 }
 
+if false then -- cooldown row replaced by the 4th action bar
 table.insert(ns.inits, function()
 	local SIZE, GAP = 40, 8
 	local holder = CreateFrame("Frame", nil, UIParent)
@@ -211,6 +212,7 @@ table.insert(ns.inits, function()
 		end
 	end)
 end)
+end
 
 ---------------------------------------------------------------------------
 -- Buff wheel (Shift+B): ring of your blessings. Click one to cast it on your

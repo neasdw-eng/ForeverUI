@@ -10,6 +10,13 @@ Install: this folder lives at `_forever_/Interface/AddOns/ForeverUI`. `/reload` 
 - **B**: open/close all bags (bag bar appears while open)
 - **Enter**: chat (input box hidden otherwise)
 
+## Action bars (center, 6 wide, bottom to top)
+- `1`–`6` (slots 1–6)
+- `Shift+A S D F G H` (slots 7–12)
+- `Shift+Q W E R T Y` (slots 61–65, 72)
+- `Shift+1`–`6` (slots 66–71)
+- Right side: two columns (slots 25–48), keys from WoW's Right bar bindings.
+
 ## Mouse
 - **Shift+click** a bar slot to pick up its spell; **click** another slot to place/swap.
 - Click the aura slot (under health/mana) to choose an aura.
