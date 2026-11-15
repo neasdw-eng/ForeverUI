@@ -1,0 +1,38 @@
+# ForeverUI
+
+Custom flat UI for World of Warcraft: Forever, built around Retribution Paladin.
+Install: this folder lives at `_forever_/Interface/AddOns/ForeverUI`. `/reload` after edits.
+
+## Keys
+- **Shift+B**: blessing wheel (casts on friendly target, else you)
+- **Shift+L**: show/hide quest list
+- **Shift+V**: show/hide damage meter
+- **B**: open/close all bags (bag bar appears while open)
+- **Enter**: chat (input box hidden otherwise)
+
+## Mouse
+- **Shift+click** a bar slot to pick up its spell; **click** another slot to place/swap.
+- Click the aura slot (under health/mana) to choose an aura.
+- Hover health/mana bars for numbers; hover bottom-right for bags/gold/ms/fps;
+  hover the XP bar for XP %; hover top of damage meter for its title bar.
+
+## Commands
+- `/fui` – info
+- `/fui debug` – log action-bar drag/drop steps to chat
+- `/fui focus` – list frames under the mouse (find invisible click-blockers)
+- `/fui place <spellbookIndex> <slot>` – put a spellbook spell into a bar slot
+- **FUI Rebuff** macro – casts missing aura / Find Minerals / Find Treasure
+
+## Files
+- `Core.lua` – colors, layout (`ns.layout`), helpers, API shims, slash commands
+- `Units.lua` – player/target frames, aura picker, Judgement range
+- `Combat.lua` – cast bar, swing timer, cooldowns, buff wheel, rebuff
+- `Party.lua` – party frames with blessing timers
+- `Bars.lua` – action bars, hidden Blizzard bars, bags, info line, XP bar
+- `Minimap.lua` – minimap, chat, buffs-on-hover, quest tracker, damage meter
+
+## Notes
+- WoW Forever hides some combat numbers from addons ("secret values"); code uses
+  `ns.clean()` before logic and passes raw values only to display widgets.
+- Blizzard's protected bars can't be moved; we build our own secure buttons on the
+  same action slots and make Blizzard's invisible + click-through.

@@ -365,6 +365,37 @@ watch:SetScript("OnEvent", function(_, event, addon, func)
 end)
 
 SLASH_FOREVERUI1 = "/fui"
-SlashCmdList.FOREVERUI = function()
-	print("|cffE8B04AForeverUI|r loaded. Edit positions in Core.lua (ns.layout), then /reload.")
+SlashCmdList.FOREVERUI = function(msg)
+	-- /fui place <spellbookIndex> <actionSlot>: put a spellbook spell in a slot.
+	local bi, sl
+	if msg then bi, sl = msg:match("^place%s+(%d+)%s+(%d+)") end
+	if bi and not InCombatLockdown() then
+		ClearCursor()
+		if PickupSpellBookItem then PickupSpellBookItem(tonumber(bi), "spell")
+		elseif C_SpellBook and C_SpellBook.PickupSpellBookItem then C_SpellBook.PickupSpellBookItem(tonumber(bi), Enum.SpellBookSpellBank.Player) end
+		PlaceAction(tonumber(sl))
+		ClearCursor()
+		print("|cffE8B04AFUI|r placed spellbook " .. bi .. " in slot " .. sl)
+		return
+	end
+	if msg and msg:lower():find("focus") then
+		-- Print every frame under the mouse (to find invisible click-blockers).
+		local list = GetMouseFoci and GetMouseFoci() or { GetMouseFocus and GetMouseFocus() }
+		for _, x in ipairs(list) do
+			local ok, name = pcall(function() return x:GetName() end)
+			local p = x.GetParent and x:GetParent()
+			local pn = p and (p.GetName and p:GetName()) or "-"
+			print("|cffE8B04AFUI focus|r", (ok and name) or tostring(x), x:GetFrameStrata(), x:GetFrameLevel(),
+				"alpha", string.format("%.2f", x:GetEffectiveAlpha()), "parent", tostring(pn))
+		end
+		if #list == 0 then print("|cffE8B04AFUI focus|r none") end
+		print("|cffE8B04AFUI cursor|r", tostring((GetCursorInfo())))
+		return
+	end
+	if msg and msg:lower():find("debug") then
+		ns.debugArrange = not ns.debugArrange
+		print("|cffE8B04AForeverUI|r debug " .. (ns.debugArrange and "on" or "off"))
+		return
+	end
+	print("|cffE8B04AForeverUI|r loaded. /fui debug toggles drag/drop logging.")
 end

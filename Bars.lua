@@ -21,6 +21,35 @@ local RIGHT = {
 }
 
 local buttons = {}
+---------------------------------------------------------------------------
+-- Moving spells between slots. One owner for every case:
+--  * Shift + left mouse (click or drag) on a slot picks its spell up.
+--  * While anything is on your cursor, every slot stops casting (type is
+--    switched to a no-op) and a left click or a release over a slot places
+--    the spell there (whatever was there moves to your cursor).
+--  * Releasing over the slot you just picked from (the end of that same
+--    click) is ignored, so the spell stays on your cursor.
+-- /fui debug prints each step to chat.
+---------------------------------------------------------------------------
+local pickedSlot, pickedAt = nil, 0
+ns.debugArrange = false
+local function dbg(...)
+	if ns.debugArrange then print("|cffE8B04AFUI|r", ...) end
+end
+local function cursorDesc()
+	local kind, a, b = GetCursorInfo()
+	return kind and (kind .. ":" .. tostring(a) .. ":" .. tostring(b)) or "empty"
+end
+local function pickUp(slot, how)
+	PickupAction(slot)
+	pickedSlot, pickedAt = slot, GetTime()
+	dbg(how, "pickup slot", slot, "-> cursor", cursorDesc())
+end
+local function place(slot, how)
+	PlaceAction(slot)
+	pickedSlot = nil
+	dbg(how, "place slot", slot, "-> cursor", cursorDesc())
+end
 
 ---------------------------------------------------------------------------
 -- API shims (C_ActionBar on modern clients, globals on older ones)
@@ -62,9 +91,22 @@ local function MakeButton(parent, name, slot, size, bindCmd)
 	b:SetSize(size, size)
 	b:SetAttribute("type", "action")
 	b:SetAttribute("action", slot)
+	-- Shift + left MOUSE click never casts (key bindings click with button
+	-- "Keybind", so Shift keybinds still cast).
+	b:SetAttribute("shift-type1", "fuiarrange")
 	b:RegisterForClicks("AnyUp", "AnyDown")
 	b:RegisterForDrag("LeftButton")
 	b.slot, b.bindCmd = slot, bindCmd
+	b:HookScript("OnClick", function(self, button, down)
+		if button ~= "LeftButton" or InCombatLockdown() then return end
+		dbg("click", down and "down" or "up", "slot", self.slot, "shift", tostring(IsShiftKeyDown()), "cursor", cursorDesc())
+		if not down then return end
+		if GetCursorInfo() then
+			place(self.slot, "click")
+		elseif IsShiftKeyDown() then
+			pickUp(self.slot, "shift-click")
+		end
+	end)
 
 	local bg = b:CreateTexture(nil, "BACKGROUND")
 	bg:SetAllPoints()
@@ -101,13 +143,19 @@ local function MakeButton(parent, name, slot, size, bindCmd)
 		end
 	end)
 	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	-- Drag spells off with Shift (like locked Blizzard bars); drop spells on.
 	b:SetScript("OnDragStart", function(self)
-		if InCombatLockdown() then return end
-		if IsShiftKeyDown() or not GetCVarBool("lockActionBars") then PickupAction(self.slot) end
+		dbg("dragstart slot", self.slot, "cursor", cursorDesc())
+		if InCombatLockdown() or GetCursorInfo() then return end -- the click already picked it up
+		if IsShiftKeyDown() or not GetCVarBool("lockActionBars") then pickUp(self.slot, "drag") end
 	end)
 	b:SetScript("OnReceiveDrag", function(self)
-		if not InCombatLockdown() then PlaceAction(self.slot) end
+		dbg("receivedrag slot", self.slot, "cursor", cursorDesc())
+		if InCombatLockdown() or not GetCursorInfo() then return end
+		if pickedSlot == self.slot and GetTime() - pickedAt < 0.6 then
+			dbg("ignored: release on the slot just picked from")
+			return
+		end
+		place(self.slot, "drop")
 	end)
 
 	table.insert(buttons, b)
@@ -173,7 +221,7 @@ local function Bind()
 	ClearOverrideBindings(binder)
 	for _, b in ipairs(buttons) do
 		for _, k in ipairs({ b.k1, b.k2 }) do
-			if k then SetOverrideBindingClick(binder, true, k, b:GetName(), "LeftButton") end
+			if k then SetOverrideBindingClick(binder, true, k, b:GetName(), "Keybind") end
 		end
 		b.hotkey:SetText(ShortKey(b.k1))
 	end
@@ -203,6 +251,24 @@ local function NoMouse(f)
 	if f and f.EnableMouse then pcall(f.EnableMouse, f, false) end
 end
 
+-- Blizzard's hidden bars raise themselves to the TOOLTIP layer and turn the
+-- mouse on while you hold a spell (to be the drop target). That swallowed
+-- every click/drop on our bars. Keep them click-through, always.
+local function NeverMouse(f)
+	if not f or f.fuiNeverMouse or not f.EnableMouse then return end
+	f.fuiNeverMouse = true
+	NoMouse(f)
+	hooksecurefunc(f, "EnableMouse", function(self, on)
+		if on and not InCombatLockdown() then self:EnableMouse(false) end
+	end)
+	if f.SetMouseClickEnabled then
+		pcall(f.SetMouseClickEnabled, f, false)
+		hooksecurefunc(f, "SetMouseClickEnabled", function(self, on)
+			if on and not InCombatLockdown() then self:SetMouseClickEnabled(false) end
+		end)
+	end
+end
+
 local function HideBlizzard()
 	for _, name in ipairs({
 		"MainMenuBar", "MainActionBar", "MainMenuBarArtFrame",
@@ -214,6 +280,7 @@ local function HideBlizzard()
 		"StanceBar", "StanceBarFrame", "ShapeshiftBarFrame",
 	}) do
 		Vanish(_G[name])
+		NeverMouse(_G[name])
 	end
 	-- Paladin auras on the stance bar: replaced by the aura picker.
 	for i = 1, 10 do
@@ -241,11 +308,50 @@ local function HideBlizzard()
 		local m = _G[name]
 		Vanish(m); NoMouse(m)
 	end
+	-- Catch any menu button the list above misses (names differ by client).
+	for name, obj in pairs(_G) do
+		if type(name) == "string" and name:find("MicroButton$") and type(obj) == "table"
+			and obj.EnableMouse and not (obj.IsForbidden and obj:IsForbidden()) then
+			Vanish(obj); NoMouse(obj)
+		end
+	end
+	for _, holder in ipairs({ MicroMenu, MicroMenuContainer, MicroButtonAndBagsBar, MainMenuBar, MainMenuBarArtFrame }) do
+		if holder and holder.GetChildren then
+			NoMouse(holder)
+			for _, c in ipairs({ holder:GetChildren() }) do
+				local n = c.GetName and c:GetName()
+				if n and n:find("MicroButton") then Vanish(c); NoMouse(c) end
+			end
+		end
+	end
 	for _, name in ipairs({ "BagBarExpandToggle" }) do
 		local b = _G[name]
 		Vanish(b); NoMouse(b)
 	end
 end
+
+---------------------------------------------------------------------------
+-- While something is on the cursor, slots don't cast (so a click places).
+---------------------------------------------------------------------------
+local cursorWatch = CreateFrame("Frame")
+local arranging = false
+local function syncArrangeMode()
+	if InCombatLockdown() then return end
+	local holding = GetCursorInfo() ~= nil
+	if holding == arranging then return end
+	arranging = holding
+	for _, b in ipairs(buttons) do b:SetAttribute("type", holding and "fuiarrange" or "action") end
+	for _, bar in ipairs({ ForeverUIBarCenter, ForeverUIBarRight }) do
+		bar:SetFrameStrata(holding and "TOOLTIP" or "HIGH")
+		if holding then bar:SetFrameLevel(200) else bar:SetFrameLevel(20) end
+	end
+	dbg("arrange mode", tostring(holding))
+end
+for _, e in ipairs({ "CURSOR_CHANGED", "CURSOR_UPDATE", "ACTIONBAR_SLOT_CHANGED", "PLAYER_REGEN_ENABLED" }) do
+	pcall(cursorWatch.RegisterEvent, cursorWatch, e)
+end
+cursorWatch:SetScript("OnEvent", syncArrangeMode)
+ns.Throttle(cursorWatch, 0.1, syncArrangeMode)
 
 ---------------------------------------------------------------------------
 -- Build
@@ -255,7 +361,7 @@ table.insert(ns.inits, function()
 	local center = CreateFrame("Frame", "ForeverUIBarCenter", UIParent)
 	center:SetSize(12 * SIZE + 11 * GAP, #CENTER * SIZE + (#CENTER - 1) * GAP)
 	center:SetPoint(unpack(ns.layout.actionbar))
-	center:SetFrameStrata("MEDIUM")
+	center:SetFrameStrata("HIGH")
 	center:SetFrameLevel(20)
 	for r, def in ipairs(CENTER) do
 		for i = 1, 12 do
@@ -268,7 +374,7 @@ table.insert(ns.inits, function()
 	local right = CreateFrame("Frame", "ForeverUIBarRight", UIParent)
 	right:SetSize(#RIGHT * RSIZE + (#RIGHT - 1) * GAP, 12 * RSIZE + 11 * GAP)
 	right:SetPoint(unpack(ns.layout.rightbars))
-	right:SetFrameStrata("MEDIUM")
+	right:SetFrameStrata("HIGH")
 	right:SetFrameLevel(20)
 	for c, def in ipairs(RIGHT) do
 		for i = 1, 12 do
