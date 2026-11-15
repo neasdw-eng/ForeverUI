@@ -10,12 +10,13 @@ Install: this folder lives at `_forever_/Interface/AddOns/ForeverUI`. `/reload` 
 - **B**: open/close all bags (bag bar appears while open)
 - **Enter**: chat (input box hidden otherwise)
 
-## Action bars (center, 6 wide, bottom to top)
-- `1`–`6` (slots 1–6)
-- `Shift+A S D F G H` (slots 7–12)
-- `Shift+Q W E R T Y` (slots 61–65, 72)
-- `Shift+1`–`6` (slots 66–71)
+## Action bars (center, 12 wide x 4 high, bottom to top)
+- `1`–`=` (slots 1–12)
+- `Shift+A`–`Shift+'` (slots 49–60; Shift+L skipped – it toggles quests)
+- `Shift+Q`–`Shift+]` (slots 61–65, 72, 13–18)
+- `Shift+1`–`Shift+=` (slots 66–71, 19–24)
 - Right side: two columns (slots 25–48), keys from WoW's Right bar bindings.
+- Player bars/icons fade to 20% out of combat.
 
 ## Mouse
 - **Shift+click** a bar slot to pick up its spell; **click** another slot to place/swap.

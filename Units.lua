@@ -172,6 +172,19 @@ table.insert(ns.inits, function()
 	f:SetWidth(W * 0.8)
 	f.hp:SetWidth(W * 0.8)
 	f.power:SetWidth(W * 0.8)
+
+	-- Faded to 20% out of combat, full in combat (SetAlpha is allowed in combat).
+	local function combatFade()
+		f:SetAlpha(UnitAffectingCombat("player") and 1 or 0.2)
+	end
+	local fade = CreateFrame("Frame")
+	fade:RegisterEvent("PLAYER_REGEN_DISABLED")
+	fade:RegisterEvent("PLAYER_REGEN_ENABLED")
+	fade:RegisterEvent("PLAYER_ENTERING_WORLD")
+	fade:SetScript("OnEvent", function(_, event)
+		if event == "PLAYER_REGEN_DISABLED" then f:SetAlpha(1) else combatFade() end
+	end)
+	combatFade()
 	f.aura.tex:SetAlpha(0.75)
 	f.aura.fuiBorder:SetAlpha(0.75)
 	f:HookScript("OnEnter", function() f.hpText:Show(); f.powerText:Show() end)

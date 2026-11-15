@@ -10,15 +10,20 @@ local SIZE, GAP = 40, 4      -- center stack
 local RSIZE = 30             -- right-side columns
 
 -- Center stack, bottom row first. Right columns, outermost first.
--- Each row: the action slots it shows and the keys that press them.
--- Slots chosen so spells keep their keys (sQ..sT -> Shift+Q..T, s1..s5 ->
--- Shift+1..5); spells that were on 7 8 9 0 - = now sit on Shift+A..H.
-local CENTER_WIDTH = 6
+-- Each row: the action slots it shows and the keys that press them (false =
+-- no key). Keys run across the keyboard. Slots chosen so spells keep their
+-- keys (1..=, sQ..sT, s1..s5) and the consumables row (49-60) stays visible.
+-- Shift+L is left free for the quest-list toggle.
+local CENTER_WIDTH = 12
 local CENTER = {
-	{ slots = { 1, 2, 3, 4, 5, 6 },          keys = { "1", "2", "3", "4", "5", "6" } },
-	{ slots = { 7, 8, 9, 10, 11, 12 },       keys = { "SHIFT-A", "SHIFT-S", "SHIFT-D", "SHIFT-F", "SHIFT-G", "SHIFT-H" } },
-	{ slots = { 61, 62, 63, 64, 65, 72 },    keys = { "SHIFT-Q", "SHIFT-W", "SHIFT-E", "SHIFT-R", "SHIFT-T", "SHIFT-Y" } },
-	{ slots = { 66, 67, 68, 69, 70, 71 },    keys = { "SHIFT-1", "SHIFT-2", "SHIFT-3", "SHIFT-4", "SHIFT-5", "SHIFT-6" } },
+	{ slots = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 },
+	  keys = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=" } },
+	{ slots = { 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60 },
+	  keys = { "SHIFT-A", "SHIFT-S", "SHIFT-D", "SHIFT-F", "SHIFT-G", "SHIFT-H", "SHIFT-J", "SHIFT-K", false, "SHIFT-;", "SHIFT-'", false } },
+	{ slots = { 61, 62, 63, 64, 65, 72, 13, 14, 15, 16, 17, 18 },
+	  keys = { "SHIFT-Q", "SHIFT-W", "SHIFT-E", "SHIFT-R", "SHIFT-T", "SHIFT-Y", "SHIFT-U", "SHIFT-I", "SHIFT-O", "SHIFT-P", "SHIFT-[", "SHIFT-]" } },
+	{ slots = { 66, 67, 68, 69, 70, 71, 19, 20, 21, 22, 23, 24 },
+	  keys = { "SHIFT-1", "SHIFT-2", "SHIFT-3", "SHIFT-4", "SHIFT-5", "SHIFT-6", "SHIFT-7", "SHIFT-8", "SHIFT-9", "SHIFT-0", "SHIFT--", "SHIFT-=" } },
 }
 local RIGHT = {
 	{ slot = 25, bind = "MULTIACTIONBAR3BUTTON%d" }, -- right
@@ -217,7 +222,7 @@ local function Bind()
 	local parts = {}
 	for _, b in ipairs(buttons) do
 		local k1, k2
-		if b.fixedKey then k1 = b.fixedKey else k1, k2 = GetBindingKey(b.bindCmd) end
+		if b.fixedKey then k1 = b.fixedKey elseif not b.noKey then k1, k2 = GetBindingKey(b.bindCmd) end
 		b.k1, b.k2 = k1, k2
 		parts[#parts + 1] = tostring(k1) .. "," .. tostring(k2)
 	end
@@ -372,7 +377,8 @@ table.insert(ns.inits, function()
 	for r, def in ipairs(CENTER) do
 		for i = 1, CENTER_WIDTH do
 			local b = MakeButton(center, "ForeverUIBar" .. r .. "Button" .. i, def.slots[i], SIZE, nil)
-			b.fixedKey = def.keys[i]
+			b.fixedKey = def.keys[i] or nil
+			b.noKey = not def.keys[i]
 			b:SetPoint("BOTTOMLEFT", (i - 1) * (SIZE + GAP), (r - 1) * (SIZE + GAP))
 		end
 	end
