@@ -378,6 +378,37 @@ SlashCmdList.FOREVERUI = function(msg)
 		print("|cffE8B04AFUI|r placed spellbook " .. bi .. " in slot " .. sl)
 		return
 	end
+	if msg and msg:lower():find("meter") then
+		-- List everything in the top 70px of the damage meter window.
+		local title = ns.meterTitle
+		if not title then print("FUI meter: not found yet") return end
+		local win = title:GetParent()
+		while win:GetParent() and win:GetParent() ~= UIParent do win = win:GetParent() end
+		local wt = win:GetTop() or 0
+		print("FUI meter win", win:GetName() or tostring(win), "top", math.floor(wt), "title", math.floor(title:GetTop() or 0), math.floor(title:GetBottom() or 0))
+		local function walk(f, depth)
+			if depth > 4 or (f.IsForbidden and f:IsForbidden()) then return end
+			local regs = { f:GetRegions() }
+			for _, r in ipairs(regs) do
+				local t, b = r:GetTop(), r:GetBottom()
+				if t and b and t > wt - 70 and r:IsShown() and (t - b) <= 60 and r:GetObjectType() == "Texture" then
+					local okA, atlas = pcall(function() return r.GetAtlas and r:GetAtlas() end)
+					local okT, tex = pcall(function() return r.GetTexture and r:GetTexture() end)
+					local key = "-"
+					for k, v in pairs(f) do if v == r then key = tostring(k) break end end
+					print(string.rep(" ", depth) .. r:GetObjectType(), "key", key, "t", math.floor(t - wt), "h", math.floor(t - b),
+						"a", string.format("%.2f", r:GetAlpha() or 1), tostring((okA and atlas) or (okT and tex) or ""):sub(1, 36),
+						"in", f:GetName() or (f.GetDebugName and f:GetDebugName() or "?"):sub(-30))
+				end
+			end
+			for _, c in ipairs({ f:GetChildren() }) do
+				local t = c:GetTop()
+				if t and t > wt - 70 and c:IsShown() then walk(c, depth + 1) end
+			end
+		end
+		walk(win, 0)
+		return
+	end
 	if msg and msg:lower():find("focus") then
 		-- Print every frame under the mouse (to find invisible click-blockers).
 		local list = GetMouseFoci and GetMouseFoci() or { GetMouseFocus and GetMouseFocus() }

@@ -414,10 +414,18 @@ table.insert(ns.inits, function()
 		if not tTop then return end
 		local mid = (tTop + tBottom) / 2
 		local items = {}
+		-- Header band: from the window's top edge down to a bit below the title
+		-- (catches the title, its buttons and the gold divider line under it).
+		local bandTop = (win:GetTop() or tTop) + 2
+		local bandBottom = tBottom - 12
 		local function consider(r)
 			if r == win then return end
 			local t, b = r:GetTop(), r:GetBottom()
-			if t and b and t - b < 45 and b <= mid + 4 and t >= mid - 4 then items[#items + 1] = r end
+			if not (t and b) or t - b >= 45 then return end
+			local overlapsTitle = b <= mid + 4 and t >= mid - 4
+			local center = (t + b) / 2
+			local inBand = center <= bandTop and center >= bandBottom
+			if overlapsTitle or inBand then items[#items + 1] = r end
 		end
 		for _, r in ipairs(safeList(win, "GetRegions")) do consider(r) end
 		for _, c in ipairs(safeList(win, "GetChildren")) do
@@ -425,16 +433,20 @@ table.insert(ns.inits, function()
 			-- one level deeper (header container children)
 			local ct, cb = c:GetTop(), c:GetBottom()
 			if ct and cb and ct - cb >= 45 then
+				-- Inner window (e.g. DamageMeterSessionWindow1): its header-bar
+				-- texture and buttons live here.
+				for _, rr in ipairs(safeList(c, "GetRegions")) do consider(rr) end
 				for _, cc in ipairs(safeList(c, "GetChildren")) do consider(cc) end
 			end
 		end
 		row = items
 		meterWin = win
+		ns.meterTitle = title
 		hooksecurefunc(win, "SetAlpha", function(self, a)
 			if meterHidden and a and a > 0 then self:SetAlpha(0) end
 		end)
 		zoneLeft, zoneRight = win:GetLeft(), win:GetRight()
-		zoneTop, zoneBottom = tTop + 6, tBottom - 6
+		zoneTop, zoneBottom = tTop + 6, tBottom - 12
 	end
 
 	local function find(frame, depth)
