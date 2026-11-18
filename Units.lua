@@ -134,6 +134,203 @@ function ns.AuraPicker(parent)
 end
 
 ---------------------------------------------------------------------------
+-- Seal tracking that survives combat. In combat WoW Forever hides aura
+-- names from addons, so:
+--  * out of combat (or whenever names are readable) the buff list is truth;
+--  * we remember which seal you cast (spell ID from your own cast event);
+--  * in combat we ask whether that exact buff is still on you by spell ID,
+--    and time it from the buff if readable, else from when you cast it.
+---------------------------------------------------------------------------
+local SEAL_DURATION = 30
+local seal -- { id, icon, exp }
+
+local function spellName(id)
+	if C_Spell and C_Spell.GetSpellName then return ns.clean(C_Spell.GetSpellName(id)) end
+	if GetSpellInfo then return ns.clean((GetSpellInfo(id))) end
+end
+
+local function auraBySpellId(id)
+	if not (C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID) then return "unknown" end
+	local ok, a = pcall(C_UnitAuras.GetPlayerAuraBySpellID, id)
+	if not ok then return "unknown" end
+	if a == nil then return nil end
+	return a
+end
+
+-- Decision log for /fui seal (only records changes).
+ns.sealLog = {}
+local lastReason
+-- Raw view of what the game returns right now (for diagnosing).
+local function snapshot(knownId)
+	local got, gaps, hiddenNames, sawNil = 0, 0, 0, false
+	if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+		for i = 1, 40 do
+			local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+			if ok and type(a) == "table" then
+				got = got + 1
+				if sawNil then gaps = gaps + 1 end
+				if ns.IsSecret(a.name) or a.name == nil then hiddenNames = hiddenNames + 1 end
+			else
+				sawNil = true
+			end
+		end
+	end
+	local byId = "n/a"
+	if knownId then
+		local r = auraBySpellId(knownId)
+		byId = (r == nil and "nil") or (type(r) == "table" and "table") or tostring(r)
+	end
+	return string.format("buffs=%d after-gap=%d hiddenNames=%d byId(%s)=%s lockdown=%s inCombat=%s",
+		got, gaps, hiddenNames, tostring(knownId), byId, tostring(InCombatLockdown()),
+		tostring(ns.clean(UnitAffectingCombat("player"))))
+end
+
+local function slog(reason, withSnapshot, knownId)
+	if reason == lastReason then return end
+	lastReason = reason
+	if withSnapshot then reason = reason .. " || " .. snapshot(knownId) end
+	table.insert(ns.sealLog, { t = GetTime(), combat = InCombatLockdown(), msg = reason })
+	if #ns.sealLog > 20 then table.remove(ns.sealLog, 1) end
+end
+
+-- Event-driven seal state. The icon only goes away when the game says the
+-- seal buff (tracked by its aura instance ID) was removed, when its timer
+-- runs out, or when an out-of-combat readable scan finds no seal.
+local function isSealName(n) return n and n:find("^Seal of") end
+
+-- True if id is a spell you cast from your spellbook (not a proc/effect).
+function ns.IsSpellbookSpell(id)
+	local fns = {
+		IsPlayerSpell,
+		C_SpellBook and C_SpellBook.IsSpellKnown,
+		IsSpellKnown,
+	}
+	for _, fn in ipairs(fns) do
+		if fn then
+			local ok, r = pcall(fn, id)
+			if ok and not ns.IsSecret(r) and r ~= nil then return r and true or false end
+		end
+	end
+	return true
+end
+
+local function adoptAura(a, why)
+	if type(a) ~= "table" then return end
+	local inst = ns.clean(a.auraInstanceID)
+	local exp = ns.clean(a.expirationTime)
+	local sid = ns.clean(a.spellId)
+	seal = seal or {}
+	seal.inst = inst or seal.inst
+	seal.id = sid or seal.id
+	if a.icon and not ns.IsSecret(a.icon) then seal.icon = a.icon end
+	if exp and exp > 0 then seal.exp = exp end
+	slog(why .. " (inst " .. tostring(seal.inst) .. ")")
+end
+
+local sealEv = CreateFrame("Frame")
+pcall(sealEv.RegisterUnitEvent, sealEv, "UNIT_SPELLCAST_SUCCEEDED", "player")
+pcall(sealEv.RegisterUnitEvent, sealEv, "UNIT_AURA", "player")
+sealEv:SetScript("OnEvent", function(_, event, unit, arg1, arg2)
+	local now = GetTime()
+	if event == "UNIT_SPELLCAST_SUCCEEDED" then
+		local id = ns.clean(arg2)
+		local name = id and spellName(id)
+		if isSealName(name) and not ns.IsSpellbookSpell(id) then
+			-- e.g. Seal of Command's damage proc (id 20424) shares the name; ignore.
+			slog("ignored seal proc (id " .. id .. ")")
+			return
+		end
+		if isSealName(name) then
+			seal = { id = id, icon = ns.SpellIcon(id), exp = now + SEAL_DURATION, castAt = now }
+			lastReason = nil
+			slog("cast " .. name .. " (id " .. id .. ")")
+		elseif name == "Judgement" then
+			lastReason = nil
+			slog("cast Judgement")
+		end
+		return
+	end
+
+	-- UNIT_AURA
+	local info = arg1
+	-- In combat the event's contents are secret: nothing usable, skip.
+	if type(info) ~= "table" or ns.IsSecret(info) then return end
+	local full = info.isFullUpdate
+	if ns.IsSecret(full) or full then return end
+	local added, updated, removed = info.addedAuras, info.updatedAuraInstanceIDs, info.removedAuraInstanceIDs
+	if ns.IsSecret(added) then added = nil end
+	if ns.IsSecret(updated) then updated = nil end
+	if ns.IsSecret(removed) then removed = nil end
+	if added then
+		for _, aura in ipairs(added) do
+			local name, sid = ns.clean(aura.name), ns.clean(aura.spellId)
+			local helpful = ns.clean(aura.isHelpful)
+			local mine = ns.clean(aura.isFromPlayerOrPlayerPet)
+			if isSealName(name) or (seal and sid and sid == seal.id) then
+				adoptAura(aura, "seal buff added")
+			elseif name == nil and helpful ~= false and mine ~= false
+				and seal and seal.castAt and now - seal.castAt < 1 and not seal.inst then
+				-- Name hidden: the buff that lands right after your seal cast is the seal.
+				adoptAura(aura, "seal buff added (matched to cast)")
+			end
+		end
+	end
+	if seal and seal.inst and updated then
+		for _, id in ipairs(updated) do
+			if ns.clean(id) == seal.inst and C_UnitAuras and C_UnitAuras.GetAuraDataByAuraInstanceID then
+				local ok, aura = pcall(C_UnitAuras.GetAuraDataByAuraInstanceID, "player", seal.inst)
+				if ok and aura then adoptAura(aura, "seal buff refreshed") end
+			end
+		end
+	end
+	if seal and seal.inst and removed then
+		for _, id in ipairs(removed) do
+			if ns.clean(id) == seal.inst then
+				slog("seal buff removed (inst " .. tostring(seal.inst) .. ")", true, seal.id)
+				seal = nil
+				return
+			end
+		end
+	end
+end)
+
+function ns.CurrentSeal()
+	local now = GetTime()
+	local fighting = InCombatLockdown() or ns.clean(UnitAffectingCombat("player"))
+
+	-- Out of combat, the buff list is readable: use it as the truth.
+	if not fighting then
+		for i = 1, 40 do
+			local ok, aura = pcall(C_UnitAuras and C_UnitAuras.GetAuraDataByIndex or function() end, "player", i, "HELPFUL")
+			if not ok or type(aura) ~= "table" then break end
+			local name = ns.clean(aura.name)
+			if name == nil then return seal end -- unexpectedly hidden: don't guess
+			if isSealName(name) then
+				if not seal or seal.inst ~= ns.clean(aura.auraInstanceID) then adoptAura(aura, "buff list: " .. name) end
+				return seal
+			end
+		end
+		if seal and not (seal.castAt and now - seal.castAt < 1) then
+			slog("out of combat, buff list has no seal", true, seal.id)
+			seal = nil
+		end
+		return seal
+	end
+
+	-- In combat WoW Forever returns NO aura data at all (empty buff list, and
+	-- lookups by spell ID come back nil even while the seal is up). So trust
+	-- the cast: the seal stays until its timer ends or you recast.
+	if not seal then return nil end
+	if seal.exp and now > seal.exp + 0.5 then
+		slog("seal timer ran out", true, seal.id)
+		seal = nil
+		return nil
+	end
+	slog("in combat; showing seal from cast timer")
+	return seal
+end
+
+---------------------------------------------------------------------------
 -- Player
 ---------------------------------------------------------------------------
 table.insert(ns.inits, function()
@@ -146,13 +343,26 @@ table.insert(ns.inits, function()
 	f.hpLabel:SetText("HP")
 
 	-- Seal / Aura / Forbearance row
-	f.seal = ns.Icon(f, 30, true)
-	f.seal:SetPoint("TOPLEFT", f.power, "BOTTOMLEFT", 0, -6)
-	f.seal:Hide()
 	f.aura = ns.AuraPicker(f)
 	f.aura:SetPoint("TOPLEFT", f.power, "BOTTOMLEFT", 0, -6)
+	-- Active seal, right of the aura, with its timer underneath.
+	f.seal = ns.Icon(f, 24, true)
+	f.seal:SetPoint("LEFT", f.aura, "RIGHT", 6, 0)
+	f.seal.label:SetFont(ns.font, 10, "OUTLINE")
+	f.seal.tex:SetAlpha(0.75)
+	f.seal.fuiBorder:SetAlpha(0.75)
+	f.seal:SetAlpha(0)
+	ns.sealIcon = f.seal
+	-- Your own blessing on yourself, right of the seal.
+	f.bless = ns.Icon(f, 24, true)
+	f.bless:SetPoint("LEFT", f.seal, "RIGHT", 6, 0)
+	f.bless.label:SetFont(ns.font, 10, "OUTLINE")
+	f.bless.tex:SetAlpha(0.75)
+	f.bless.fuiBorder:SetAlpha(0.75)
+	f.bless:SetAlpha(0)
+	ns.blessIcon = f.bless
 	f.forb = ns.Icon(f, 30, true)
-	f.forb:SetPoint("LEFT", f.aura, "RIGHT", 6, 0)
+	f.forb:SetPoint("LEFT", f.bless, "RIGHT", 6, 0)
 
 	-- Compact player frame: no name/level, half-height bars.
 	f.name:Hide()
@@ -168,15 +378,20 @@ table.insert(ns.inits, function()
 	f.power:SetWidth(W * 0.8)
 
 	-- Faded to 20% out of combat, full in combat (SetAlpha is allowed in combat).
-	local function combatFade()
-		f:SetAlpha(UnitAffectingCombat("player") and 1 or 0.2)
+	-- Full opacity in combat or with an enemy targeted.
+	local function combatFade(inCombat)
+		local enemy = UnitExists("target") and ns.clean(UnitCanAttack("player", "target"))
+			and not ns.clean(UnitIsDeadOrGhost("target"))
+		f:SetAlpha((inCombat or UnitAffectingCombat("player") or enemy) and 1 or 0.2)
 	end
 	local fade = CreateFrame("Frame")
 	fade:RegisterEvent("PLAYER_REGEN_DISABLED")
 	fade:RegisterEvent("PLAYER_REGEN_ENABLED")
 	fade:RegisterEvent("PLAYER_ENTERING_WORLD")
+	fade:RegisterEvent("PLAYER_TARGET_CHANGED")
+	pcall(fade.RegisterUnitEvent, fade, "UNIT_HEALTH", "target")
 	fade:SetScript("OnEvent", function(_, event)
-		if event == "PLAYER_REGEN_DISABLED" then f:SetAlpha(1) else combatFade() end
+		combatFade(event == "PLAYER_REGEN_DISABLED")
 	end)
 	combatFade()
 	f.aura.tex:SetAlpha(0.75)
@@ -199,7 +414,7 @@ table.insert(ns.inits, function()
 
 	local isPaladin = select(2, UnitClass("player")) == "PALADIN"
 	if not isPaladin then
-		f.seal:Hide(); f.aura:Hide(); f.forb:Hide(); f.judge:Hide()
+		f.seal:Hide(); f.aura:Hide(); f.forb:Hide(); f.judge:Hide(); f.bless:Hide()
 	end
 
 	local function judgementInRange()
@@ -247,17 +462,31 @@ table.insert(ns.inits, function()
 			ns.SetBorderColor(f.judge, { 0, 0, 0, 0.6 })
 		end
 
-		-- Seal: always shown; red border when you have none.
-		local sName, sIcon, _, sExp = ns.FindAura("player", "HELPFUL", function(n) return n:find("^Seal of") end)
-		if sName then
+		-- Seal (shown only while active)
+		local seal = ns.CurrentSeal()
+		if seal then
 			f.seal:SetAlpha(1)
-			f.seal.tex:SetTexture(sIcon)
-			f.seal.tex:SetDesaturated(false)
-			ns.SetBorderColor(f.seal, { 0, 0, 0, 0.6 })
-			f.seal.label:SetText(sExp and sExp > 0 and ns.FmtTime(sExp - now) or "Seal")
-			f.seal.label:SetTextColor(unpack(C.text))
+			f.seal.tex:SetTexture(seal.icon)
+			f.seal.label:SetText(seal.exp and seal.exp > now and ns.FmtTime(seal.exp - now) or "")
 		else
 			f.seal:SetAlpha(0)
+		end
+
+		-- Your blessing on you (only yours). Aura data is hidden in combat:
+		-- keep the last one seen and let its timer run down.
+		if not InCombatLockdown() then
+			local bName, bIcon, _, bExp = ns.FindAura("player", "HELPFUL", function(n, src)
+				return src == "player" and (n:find("^Blessing of") or n:find("^Greater Blessing of"))
+			end)
+			f.bName, f.bIcon, f.bExp = bName, bIcon, (bExp and bExp > 0) and bExp or nil
+		end
+		local bLeft = f.bExp and (f.bExp - now)
+		if f.bName and not (bLeft and bLeft <= 0) then
+			f.bless:SetAlpha(1)
+			f.bless.tex:SetTexture(f.bIcon)
+			f.bless.label:SetText(bLeft and ns.FmtTime(bLeft) or "")
+		else
+			f.bless:SetAlpha(0)
 		end
 
 		-- Aura
@@ -266,6 +495,8 @@ table.insert(ns.inits, function()
 			f.aura.tex:SetTexture(aIcon)
 			f.aura.tex:SetDesaturated(false)
 			f.aura.label:SetText("Aura")
+		elseif InCombatLockdown() then
+			-- Aura names are hidden in combat; auras don't drop, keep what we showed.
 		else
 			f.aura.tex:SetTexture(f.aura.fallbackIcon)
 			f.aura.tex:SetDesaturated(true)

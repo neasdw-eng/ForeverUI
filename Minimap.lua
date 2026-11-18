@@ -77,8 +77,10 @@ table.insert(ns.inits, function()
 	local tracking = (mc and mc.Tracking) or _G.MiniMapTracking or _G.MiniMapTrackingFrame
 	local function placeTracking()
 		if not tracking or InCombatLockdown() then return end
+		-- The visible box is the button's 17px Background, flush with its frame's
+		-- left edge (the magnifier glyph overhangs it), so x = 0 lines the box up.
 		tracking:ClearAllPoints()
-		tracking:SetPoint("BOTTOMLEFT", Minimap, "TOPLEFT", -2, 3)
+		tracking:SetPoint("BOTTOMLEFT", Minimap, "TOPLEFT", 0, 6)
 		zone:ClearAllPoints()
 		zone:SetPoint("LEFT", tracking, "RIGHT", 4, 0)
 	end
@@ -344,12 +346,24 @@ table.insert(ns.inits, function()
 	hooksecurefunc(tracker, "SetAlpha", function(self, a)
 		if hidden and a and a > 0 then self:SetAlpha(0) end
 	end)
+	-- Hidden = really hidden (Hide), not just invisible, so its quest lines
+	-- can't be clicked. In combat only alpha can change; we catch up after.
 	local function apply()
 		tracker:SetAlpha(hidden and 0 or 1)
-		if not InCombatLockdown() and tracker.EnableMouse then
-			pcall(tracker.EnableMouse, tracker, not hidden)
+		if InCombatLockdown() then return end
+		if hidden then
+			tracker:Hide()
+		elseif not tracker:IsShown() then
+			tracker:Show()
+			if tracker.Update then pcall(tracker.Update, tracker) end
 		end
 	end
+	tracker:HookScript("OnShow", function(self)
+		if hidden and not InCombatLockdown() then self:Hide() end
+	end)
+	local regen = CreateFrame("Frame")
+	regen:RegisterEvent("PLAYER_REGEN_ENABLED")
+	regen:SetScript("OnEvent", apply)
 	apply()
 	local btn = CreateFrame("Button", "ForeverUIQuestToggle", UIParent)
 	btn:SetScript("OnClick", function()
@@ -428,17 +442,31 @@ table.insert(ns.inits, function()
 	local meterHidden = true -- starts hidden after every reload; Shift+V shows it
 
 	local function collect(win, title)
-		local tTop, tBottom = title:GetTop(), title:GetBottom()
-		if not tTop then return end
+		-- Take over the window first: this needs no positions.
+		meterWin = win
+		ns.meterTitle = title
+		if not win.fuiMeterHooked then
+			win.fuiMeterHooked = true
+			hooksecurefunc(win, "SetAlpha", function(self, a)
+				if meterHidden and a and a > 0 then self:SetAlpha(0) end
+			end)
+		end
+		if meterHidden then
+			win:SetAlpha(0)
+			if not InCombatLockdown() and win.EnableMouse then pcall(win.EnableMouse, win, false) end
+		end
+		-- Positions can be hidden from addons in combat: bail and retry later.
+		local tTop, tBottom = ns.clean(title:GetTop()), ns.clean(title:GetBottom())
+		if not tTop or not tBottom then return end
 		local mid = (tTop + tBottom) / 2
 		local items = {}
 		-- Header band: from the window's top edge down to a bit below the title
 		-- (catches the title, its buttons and the gold divider line under it).
-		local bandTop = (win:GetTop() or tTop) + 2
+		local bandTop = (ns.clean(win:GetTop()) or tTop) + 2
 		local bandBottom = tBottom - 12
 		local function consider(r)
 			if r == win then return end
-			local t, b = r:GetTop(), r:GetBottom()
+			local t, b = ns.clean(r:GetTop()), ns.clean(r:GetBottom())
 			if not (t and b) or t - b >= 45 then return end
 			local overlapsTitle = b <= mid + 4 and t >= mid - 4
 			local center = (t + b) / 2
@@ -449,7 +477,7 @@ table.insert(ns.inits, function()
 		for _, c in ipairs(safeList(win, "GetChildren")) do
 			consider(c)
 			-- one level deeper (header container children)
-			local ct, cb = c:GetTop(), c:GetBottom()
+			local ct, cb = ns.clean(c:GetTop()), ns.clean(c:GetBottom())
 			if ct and cb and ct - cb >= 45 then
 				-- Inner window (e.g. DamageMeterSessionWindow1): its header-bar
 				-- texture and buttons live here.
@@ -457,17 +485,10 @@ table.insert(ns.inits, function()
 				for _, cc in ipairs(safeList(c, "GetChildren")) do consider(cc) end
 			end
 		end
+		local wl, wr = ns.clean(win:GetLeft()), ns.clean(win:GetRight())
+		if not wl or not wr then return end
 		row = items
-		meterWin = win
-		ns.meterTitle = title
-		hooksecurefunc(win, "SetAlpha", function(self, a)
-			if meterHidden and a and a > 0 then self:SetAlpha(0) end
-		end)
-		if meterHidden then
-			win:SetAlpha(0)
-			if not InCombatLockdown() and win.EnableMouse then pcall(win.EnableMouse, win, false) end
-		end
-		zoneLeft, zoneRight = win:GetLeft(), win:GetRight()
+		zoneLeft, zoneRight = wl, wr
 		zoneTop, zoneBottom = tTop + 6, tBottom - 12
 	end
 
@@ -530,4 +551,26 @@ table.insert(ns.inits, function()
 	bind()
 	owner:RegisterEvent("PLAYER_REGEN_ENABLED")
 	owner:SetScript("OnEvent", bind)
+end)
+
+---------------------------------------------------------------------------
+-- Whispers stay in the General window. Blizzard's "new tab" whisper mode
+-- popped open a tab you couldn't leave (the General tab is hidden).
+---------------------------------------------------------------------------
+table.insert(ns.inits, function()
+	if SetCVar then
+		pcall(SetCVar, "whisperMode", "inline")
+		pcall(SetCVar, "bnWhisperMode", "inline")
+	end
+	local function backToGeneral()
+		for _, name in ipairs(CHAT_FRAMES or {}) do
+			local f = _G[name]
+			if f and f ~= ChatFrame1 and f.isTemporary and FCF_Close then pcall(FCF_Close, f) end
+		end
+		if FCF_SelectDockFrame and GENERAL_CHAT_DOCK and ChatFrame1 then pcall(FCF_SelectDockFrame, ChatFrame1) end
+	end
+	backToGeneral()
+	if FCF_OpenTemporaryWindow and C_Timer then
+		hooksecurefunc("FCF_OpenTemporaryWindow", function() C_Timer.After(0, backToGeneral) end)
+	end
 end)

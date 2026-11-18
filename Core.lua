@@ -361,6 +361,8 @@ watch:SetScript("OnEvent", function(_, event, addon, func)
 			blockedText:SetTextColor(1, 0.4, 0.35)
 		end
 		blockedText:SetText(msg)
+		blockedText:Show()
+		if C_Timer then C_Timer.After(8, function() blockedText:Hide() end) end
 	end
 end)
 
@@ -396,6 +398,52 @@ SlashCmdList.FOREVERUI = function(msg)
 			end
 			print("|cffE8B04AFUI row " .. r .. "|r", table.concat(names, ", "))
 		end
+		return
+	end
+	if msg and msg:lower():find("^%s*sealtest") then
+		for _, id in ipairs({ 20375, 20424 }) do
+			print("|cffE8B04AFUI|r spellbook spell", id, tostring(ns.IsSpellbookSpell and ns.IsSpellbookSpell(id)))
+		end
+		return
+	end
+	if msg and msg:lower():find("^%s*seal") then
+		local now = GetTime()
+		for _, e in ipairs(ns.sealLog or {}) do
+			print(string.format("|cffE8B04AFUI seal|r %ds ago%s: %s", math.floor(now - e.t), e.combat and " [combat]" or "", e.msg))
+		end
+		if not ns.sealLog or #ns.sealLog == 0 then print("|cffE8B04AFUI seal|r no entries yet") end
+		return
+	end
+	if msg and msg:lower():find("^%s*cd") then
+		-- How each bottom-row slot's cooldown was last drawn (and whether in combat).
+		for slot = 1, 12 do
+			local e = ns.cdLog and ns.cdLog[slot]
+			if e then
+				print(string.format("|cffE8B04AFUI cd|r slot %d: %s (%s, %ds ago)", slot, e.msg,
+					e.combat and "combat" or "no combat", math.floor(GetTime() - e.t)))
+			end
+		end
+		return
+	end
+	if msg and msg:lower():find("track") then
+		local tr = MinimapCluster and MinimapCluster.Tracking or _G.MiniMapTracking
+		if not tr then print("FUI track: none") return end
+		local ms = Minimap:GetEffectiveScale()
+		print(string.format("|cffE8B04AFUI track|r map L=%.2f  frame L=%.2f w=%.1f x=%s", Minimap:GetLeft() * ms,
+			tr:GetLeft() * tr:GetEffectiveScale(), tr:GetWidth(), tostring(tr._fuiX)))
+		local function walk(f, depth, path)
+			for _, rg in ipairs({ f:GetRegions() }) do
+				if rg:IsObjectType("Texture") and rg:GetLeft() then
+					print(string.format("  %s tex %s shown=%s a=%.2f L=%.2f w=%.1f %s", path, rg:GetDebugName() or "?",
+						tostring(rg:IsVisible()), rg:GetAlpha(), rg:GetLeft() * rg:GetEffectiveScale(), rg:GetWidth(),
+						tostring(rg:GetAtlas() or rg:GetTexture())))
+				end
+			end
+			if depth > 0 then
+				for i, c in ipairs({ f:GetChildren() }) do walk(c, depth - 1, path .. "." .. i) end
+			end
+		end
+		walk(tr, 2, "T")
 		return
 	end
 	if msg and msg:lower():find("mapicons") then

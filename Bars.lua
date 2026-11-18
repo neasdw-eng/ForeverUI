@@ -83,6 +83,46 @@ local function actionCooldown(s)
 	return a, b
 end
 local function usableAction(s) return call(AB.IsUsableAction, IsUsableAction, s) end
+
+-- Cooldown sweep for an action slot. In combat the game may hide cooldown
+-- numbers from addons ("secret values"), so try, in order:
+--  1. a duration object (C_ActionBar.GetActionCooldownDuration) the
+--     Cooldown widget can draw without us reading it,
+--  2. the start/duration table or values passed straight to SetCooldown.
+-- Never clear the sweep just because a call failed. Results go to
+-- ns.cdLog for /fui cd.
+ns.cdLog = {}
+local function logCd(slot, msg)
+	local e = ns.cdLog[slot]
+	if not e or e.msg ~= msg then ns.cdLog[slot] = { msg = msg, t = GetTime(), combat = InCombatLockdown() } end
+end
+function ns.SetActionCooldown(cd, slot)
+	if AB.GetActionCooldownDuration and cd.SetCooldownFromDurationObject then
+		local ok, dobj = pcall(AB.GetActionCooldownDuration, slot)
+		if ok and dobj ~= nil then
+			local ok2, err = pcall(cd.SetCooldownFromDurationObject, cd, dobj)
+			if ok2 then logCd(slot, "durationObject ok") return end
+			logCd(slot, "durationObject set failed: " .. tostring(err))
+		elseif not ok then
+			logCd(slot, "GetActionCooldownDuration failed: " .. tostring(dobj))
+		end
+	end
+	local ok, a, b, c, d = pcall(AB.GetActionCooldown or GetActionCooldown, slot)
+	if not ok then logCd(slot, "GetActionCooldown failed: " .. tostring(a)) return end
+	local start, dur, enabled, modRate
+	if type(a) == "table" then
+		start, dur, enabled, modRate = a.startTime, a.duration, a.isEnabled, a.modRate
+	else
+		start, dur, enabled, modRate = a, b, c, d
+	end
+	local ok2, err = pcall(cd.SetCooldown, cd, start, dur, modRate)
+	if not ok2 then ok2, err = pcall(cd.SetCooldown, cd, start, dur) end
+	if ok2 then
+		logCd(slot, "SetCooldown ok" .. (ns.IsSecret(start) and " (secret)" or ""))
+	else
+		logCd(slot, "SetCooldown failed: " .. tostring(err))
+	end
+end
 local function inRangeAction(s) return call(AB.IsActionInRange, IsActionInRange, s) end
 local function currentAction(s) return call(AB.IsCurrentAction, IsCurrentAction, s) end
 local function actionCount(s) return call(AB.GetActionCount, GetActionCount, s) end
@@ -193,8 +233,7 @@ local function UpdateButton(b)
 	b.icon:SetTexture(actionTexture(s))
 	b.icon:Show()
 
-	local start, dur = actionCooldown(s)
-	if not pcall(b.cd.SetCooldown, b.cd, start, dur) then b.cd:SetCooldown(0, 0) end
+	ns.SetActionCooldown(b.cd, s)
 
 	if stackable(s) then
 		local n = actionCount(s)
@@ -437,6 +476,17 @@ local function hoverReveal(r, pad, area)
 	end)
 end
 
+-- Right-side bars: hidden until you hover them (or hold a spell to drop on them).
+table.insert(ns.inits, function()
+	local right = ForeverUIBarRight
+	if not right then return end
+	right:SetAlpha(0)
+	ns.Throttle(CreateFrame("Frame"), 0.05, function()
+		local want = (mouseIn(right, 8) or GetCursorInfo() ~= nil) and 1 or 0
+		if right:GetAlpha() ~= want then right:SetAlpha(want) end
+	end)
+end)
+
 ---------------------------------------------------------------------------
 -- Info line, bottom right
 ---------------------------------------------------------------------------
@@ -674,17 +724,9 @@ table.insert(ns.inits, function()
 	ns.Throttle(CreateFrame("Frame"), 0.1, sync)
 
 	-- Your bag keys (Open All Bags / Toggle Backpack) now toggle all bags.
-	local toggle = CreateFrame("Button", "ForeverUIBagToggle", UIParent)
-	toggle:SetScript("OnClick", function()
-		if ToggleAllBags then
-			ToggleAllBags()
-		elseif anyBagOpen() then
-			CloseAllBags()
-		else
-			OpenAllBags()
-		end
-	end)
-
+	-- Bound straight to Blizzard's own OPENALLBAGS command (not a click on
+	-- our button): bags opened from addon code taint them, and then using an
+	-- item from your bags is blocked (ADDON_ACTION_FORBIDDEN UseContainerItem).
 	local owner = CreateFrame("Frame")
 	local last
 	local function bind()
@@ -697,7 +739,7 @@ table.insert(ns.inits, function()
 		if sig == last then return end
 		last = sig
 		ClearOverrideBindings(owner)
-		for _, k in ipairs(keys) do SetOverrideBindingClick(owner, false, k, "ForeverUIBagToggle") end
+		for _, k in ipairs(keys) do SetOverrideBinding(owner, false, k, "OPENALLBAGS") end
 	end
 	bind()
 	owner:RegisterEvent("UPDATE_BINDINGS")

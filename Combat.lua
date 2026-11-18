@@ -233,11 +233,38 @@ table.insert(ns.inits, function()
 
 	local who = ns.Text(wheel, 13, "CENTER")
 	who:SetPoint("CENTER")
-	wheel:HookScript("OnShow", function()
-		local name = UnitExists("target") and ns.clean(UnitIsFriend("player", "target"))
-			and not UnitIsUnit("target", "player") and not UnitIsDeadOrGhost("target") and UnitName("target")
+	local items = {}
+	-- Who the wheel will buff, matching the macro: [@target,help,nodead][@player].
+	local function buffUnit()
+		if UnitExists("target") and ns.clean(UnitCanAssist("player", "target"))
+			and not ns.clean(UnitIsDeadOrGhost("target")) then
+			return "target"
+		end
+		return "player"
+	end
+	-- Gray out blessings they already have (from anyone). Buff names are
+	-- hidden in combat, so then nothing is grayed.
+	local function refresh()
+		local unit = buffUnit()
+		local name = unit == "target" and not UnitIsUnit("target", "player") and UnitName("target")
 		who:SetText("Buff: " .. (name or "You"))
-	end)
+		local has = {}
+		for i = 1, 40 do
+			local exists, aName = ns.Aura(unit, i, "HELPFUL")
+			if not exists then break end
+			if aName then has[(aName:gsub("^Greater ", ""))] = true end
+		end
+		for _, b in ipairs(items) do
+			if b:IsShown() and b.spell then
+				local got = has[b.spell]
+				b.tex:SetDesaturated(got and true or false)
+				b.tex:SetAlpha(got and 0.35 or 1)
+				ns.SetBorderColor(b, got and { 0, 0, 0, 0.4 } or { 0, 0, 0, 0.8 })
+			end
+		end
+	end
+	wheel:HookScript("OnShow", refresh)
+	ns.Throttle(wheel, 0.2, refresh)
 
 	local toggle = CreateFrame("Button", "ForeverUIBuffWheelToggle", UIParent, "SecureHandlerClickTemplate")
 	toggle:SetFrameRef("wheel", wheel)
@@ -246,7 +273,6 @@ table.insert(ns.inits, function()
 		if w:IsShown() then w:Hide() else w:Show() end
 	]])
 
-	local items = {}
 	local function build()
 		if InCombatLockdown() then return end
 		toggle:SetAttribute("castOnDown", ns.CastsOnKeyDown() and 1 or 0)
@@ -341,7 +367,11 @@ table.insert(ns.inits, function()
 	b.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 	ns.Border(b, C.accent)
 	b:Hide()
-	if ForeverUIAuraButton then
+	if ns.blessIcon then
+		b:SetPoint("LEFT", ns.blessIcon, "RIGHT", 6, 0)
+	elseif ns.sealIcon then
+		b:SetPoint("LEFT", ns.sealIcon, "RIGHT", 6, 0)
+	elseif ForeverUIAuraButton then
 		b:SetPoint("LEFT", ForeverUIAuraButton, "RIGHT", 6, 0)
 	else
 		b:SetPoint("CENTER", UIParent, "CENTER", 0, -120)
@@ -400,4 +430,33 @@ table.insert(ns.inits, function()
 			pcall(CreateMacro, "FUI Rebuff", 134400, "#showtooltip\n/click ForeverUIRebuff", false)
 		end
 	end
+end)
+
+---------------------------------------------------------------------------
+-- "FUI Reload" macro (/reload), put once on an empty slot of the right bars.
+---------------------------------------------------------------------------
+table.insert(ns.inits, function()
+	local NAME = "FUI Reload"
+	local function setup()
+		if InCombatLockdown() or GetCursorInfo() then return end
+		-- Only on first creation: if you later take it off your bars (the
+		-- macro still exists), it isn't put back.
+		if GetMacroIndexByName(NAME) ~= 0 then return end
+		local ok, idx = pcall(CreateMacro, NAME, 136243, "/reload", false)
+		if not ok or not idx then return end
+		-- Bottom of the outer right column first, then the inner one.
+		local order = {}
+		for s = 36, 25, -1 do order[#order + 1] = s end
+		for s = 48, 37, -1 do order[#order + 1] = s end
+		for _, slot in ipairs(order) do
+			if not HasAction(slot) then
+				PickupMacro(idx)
+				PlaceAction(slot)
+				ClearCursor()
+				print("|cffE8B04AFUI|r added a /reload button to your right bar")
+				return
+			end
+		end
+	end
+	if C_Timer then C_Timer.After(2, setup) end
 end)

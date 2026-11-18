@@ -4,10 +4,10 @@ Custom flat UI for World of Warcraft: Forever, built around Retribution Paladin.
 Install: this folder lives at `_forever_/Interface/AddOns/ForeverUI`. `/reload` after edits.
 
 ## Keys
-- **Shift+B**: blessing wheel (casts on friendly target, else you)
+- **Shift+B**: blessing wheel (casts on friendly target, else you; blessings they already have are grayed out)
 - **Shift+L**: show/hide quest list (hidden after each reload)
 - **Shift+V**: show/hide damage meter (hidden after each reload)
-- **B**: open/close all bags (bag bar appears while open)
+- **B**: open/close all bags via Blizzard's own Open All Bags (bag bar appears while open)
 - **Enter**: chat (input box hidden otherwise)
 
 ## Action bars (center, 12 wide x 4 high, top to bottom)
@@ -15,8 +15,11 @@ Install: this folder lives at `_forever_/Interface/AddOns/ForeverUI`. `/reload` 
 - Divine Protection row: `Shift+1`–`Shift+=` (slots 66–71, 19–24)
 - Holy Light row: `Shift+Q`–`Shift+]` (slots 61–65, 72, 13–18)
 - Bottom – combat: `1`–`=` (slots 1–12)
-- Right side: two columns (slots 25–48), keys from WoW's Right bar bindings.
-- Player bars/icons fade to 20% out of combat.
+- Right side: two columns (slots 25–48), keys from WoW's Right bar bindings; hidden until hovered
+  (or while holding a spell). A **FUI Reload** (`/reload`) macro is placed there once.
+- Player bars/icons fade to 20% out of combat (full with an attackable target).
+- Under the bars: aura, active seal + timer, your blessing on you + timer, Forbearance.
+- Party frames show the icon + time left of *your* blessing on each member.
 - Keybind labels hidden; empty slots at 15% (full while placing a spell).
 
 ## Mouse
@@ -33,6 +36,9 @@ Install: this folder lives at `_forever_/Interface/AddOns/ForeverUI`. `/reload` 
 - `/fui mapicons` – list frames sitting on the minimap
 - `/fui meter` – list the damage meter's header textures (debug)
 - `/fui place <spellbookIndex> <slot>` – put a spellbook spell into a bar slot
+- `/fui cd` – log of action cooldown updates (debug)
+- `/fui seal` / `/fui sealtest` – seal tracking log / spellbook check (debug)
+- `/fui track` – minimap tracking button geometry (debug)
 - **FUI Rebuff** macro – casts missing aura / Find Minerals / Find Treasure
 
 ## Files
@@ -46,5 +52,8 @@ Install: this folder lives at `_forever_/Interface/AddOns/ForeverUI`. `/reload` 
 ## Notes
 - WoW Forever hides some combat numbers from addons ("secret values"); code uses
   `ns.clean()` before logic and passes raw values only to display widgets.
+- In combat Forever returns no aura data for the player (or party): seal and
+  blessing icons keep the last state seen and count down from their timers.
+- Whispers are kept inline in General (no pop-out tabs, since tabs are hidden).
 - Blizzard's protected bars can't be moved; we build our own secure buttons on the
   same action slots and make Blizzard's invisible + click-through.

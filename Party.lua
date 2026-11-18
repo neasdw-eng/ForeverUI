@@ -66,6 +66,10 @@ table.insert(ns.inits, function()
 		local tbg = f.tag:CreateTexture(nil, "BACKGROUND")
 		tbg:SetAllPoints()
 		tbg:SetColorTexture(0.05, 0.06, 0.08, 0.85)
+		f.tag.icon = f.tag:CreateTexture(nil, "ARTWORK")
+		f.tag.icon:SetSize(16, 16)
+		f.tag.icon:SetPoint("LEFT")
+		f.tag.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 		f.tag.text = ns.Text(f.tag, 10, "CENTER")
 		f.tag.text:SetPoint("CENTER")
 		if not isPaladin then f.tag:Hide() end
@@ -123,17 +127,30 @@ table.insert(ns.inits, function()
 					f:SetAlpha((checked and inRange == false) and 0.45 or 1)
 				end
 
+				-- Your blessing on them (other paladins' blessings are ignored):
+				-- its icon plus the time left. In combat aura data is unavailable,
+				-- so keep the last one seen and let its timer run down.
 				if isPaladin then
+					if not InCombatLockdown() then
+						local name, icon, _, exp = myBlessing(u)
+						f.bName, f.bIcon, f.bExp = name, icon, (exp and exp > 0) and exp or nil
+					end
 					if dead or off then
 						f.tag:Hide()
 					else
 						f.tag:Show()
-						local name, _, _, exp = myBlessing(u)
-						if name then
-							local left = (exp and exp > 0) and (exp - now) or nil
-							f.tag.text:SetText(ns.Abbrev(name) .. (left and (" " .. ns.FmtTime(left)) or ""))
-							f.tag.text:SetTextColor(unpack((left and left < ns.blessingWarn) and C.danger or C.accent))
+						local left = f.bExp and (f.bExp - now)
+						if f.bName and not (left and left <= 0) then
+							f.tag.icon:SetTexture(f.bIcon)
+							f.tag.icon:Show()
+							f.tag.text:ClearAllPoints()
+							f.tag.text:SetPoint("LEFT", f.tag.icon, "RIGHT", 4, 0)
+							f.tag.text:SetText(left and ns.FmtTime(left) or "")
+							f.tag.text:SetTextColor(unpack((left and left < ns.blessingWarn) and C.danger or C.text))
 						else
+							f.tag.icon:Hide()
+							f.tag.text:ClearAllPoints()
+							f.tag.text:SetPoint("CENTER")
 							f.tag.text:SetText("no buff")
 							f.tag.text:SetTextColor(unpack(C.danger))
 						end
