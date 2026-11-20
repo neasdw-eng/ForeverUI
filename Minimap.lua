@@ -574,3 +574,72 @@ table.insert(ns.inits, function()
 		hooksecurefunc("FCF_OpenTemporaryWindow", function() C_Timer.After(0, backToGeneral) end)
 	end
 end)
+
+---------------------------------------------------------------------------
+-- Shift+C toggles the chat window. While hidden, pressing Enter still opens
+-- the input box and shows chat until you finish typing.
+---------------------------------------------------------------------------
+table.insert(ns.inits, function()
+	local chat, eb = ChatFrame1, ChatFrame1EditBox
+	if not chat then return end
+	local hidden, typing = false, false
+	local function apply()
+		local show = not hidden or typing
+		if (chat:GetAlpha() > 0) ~= show then chat:SetAlpha(show and 1 or 0) end
+		chat:EnableMouse(show)
+		if chat.EnableMouseWheel then chat:EnableMouseWheel(show) end
+	end
+	hooksecurefunc(chat, "SetAlpha", function(self, a)
+		local show = not hidden or typing
+		if not show and a and a > 0 then self:SetAlpha(0) end
+	end)
+	if eb then
+		eb:HookScript("OnEditFocusGained", function() typing = true; apply() end)
+		eb:HookScript("OnEditFocusLost", function() typing = false; apply() end)
+	end
+	local btn = CreateFrame("Button", "ForeverUIChatToggle", UIParent)
+	btn:SetScript("OnClick", function() hidden = not hidden; apply() end)
+	local owner = CreateFrame("Frame")
+	local function bind()
+		if InCombatLockdown() then return end
+		ClearOverrideBindings(owner)
+		SetOverrideBindingClick(owner, true, "SHIFT-C", "ForeverUIChatToggle")
+	end
+	bind()
+	owner:RegisterEvent("PLAYER_REGEN_ENABLED")
+	owner:SetScript("OnEvent", bind)
+end)
+
+---------------------------------------------------------------------------
+-- Shift+N toggles the minimap corner: map, zone name, magnifier, clock.
+---------------------------------------------------------------------------
+table.insert(ns.inits, function()
+	local hidden = false
+	local frames = { MinimapCluster, Minimap }
+	local function set(f, show)
+		if not f then return end
+		if f:IsProtected() and InCombatLockdown() then
+			f:SetAlpha(show and 1 or 0) -- can't Hide/Show it now; finish after combat
+			return
+		end
+		if f:GetAlpha() < 1 then f:SetAlpha(1) end
+		if show and not f:IsShown() then f:Show() elseif not show and f:IsShown() then f:Hide() end
+	end
+	local function apply()
+		for _, f in ipairs(frames) do set(f, not hidden) end
+	end
+	for _, f in ipairs(frames) do
+		if f then f:HookScript("OnShow", function(self) if hidden then set(self, false) end end) end
+	end
+	local btn = CreateFrame("Button", "ForeverUIMapToggle", UIParent)
+	btn:SetScript("OnClick", function() hidden = not hidden; apply() end)
+	local owner = CreateFrame("Frame")
+	local function bind()
+		if InCombatLockdown() then return end
+		ClearOverrideBindings(owner)
+		SetOverrideBindingClick(owner, true, "SHIFT-N", "ForeverUIMapToggle")
+	end
+	bind()
+	owner:RegisterEvent("PLAYER_REGEN_ENABLED")
+	owner:SetScript("OnEvent", function() bind(); apply() end)
+end)

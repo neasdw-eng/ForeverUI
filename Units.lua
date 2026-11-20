@@ -247,6 +247,17 @@ sealEv:SetScript("OnEvent", function(_, event, unit, arg1, arg2)
 		elseif name == "Judgement" then
 			lastReason = nil
 			slog("cast Judgement")
+			-- Remember the judgement debuff this puts on the target, for when
+			-- the game hides the target's auras (combat).
+			local sname = seal and spellName(seal.id)
+			local what = sname and sname:match("^Seal of (.+)$")
+			local LASTS = { ["the Crusader"] = true, Light = true, Wisdom = true, Justice = true }
+			if what and LASTS[what] then
+				ns.lastJudgement = {
+					name = "Judgement of " .. what, icon = seal.icon, exp = now + 10,
+					guid = ns.clean(UnitGUID("target")),
+				}
+			end
 		end
 		return
 	end
@@ -562,7 +573,7 @@ table.insert(ns.inits, function()
 		d:Hide()
 		f.debuffs[i] = d
 	end
-	f.showDebuffs = false
+	f.showDebuffs = true
 
 	-- Target's buffs: a row of small icons under the bars (hover for details).
 	local BUFF_SIZE, BUFF_MAX = 20, 10
@@ -623,20 +634,46 @@ table.insert(ns.inits, function()
 		ns.SetBar(f.power, tp, tpMax)
 		ns.SetNumText(f.powerText, tp, tpMax)
 
-		-- Judgements you've applied
+		-- Your debuffs on the target (Judgements, Hammer of Justice, ...).
+		-- The PLAYER filter lets the game pick yours even when names and
+		-- casters are hidden. If it returns nothing in combat, fall back to
+		-- the judgement you last cast on this target.
 		local now, n = GetTime(), 0
+		local guid = ns.clean(UnitGUID("target"))
+		local lj = ns.lastJudgement
+		if lj and now > lj.exp then ns.lastJudgement, lj = nil, nil end
+		local ljHere = lj and (not lj.guid or not guid or lj.guid == guid)
 		for i = 1, 40 do
-			local exists, name, icon, _, exp, src = ns.Aura("target", i, "HARMFUL")
+			if n >= #f.debuffs then break end
+			local exists, name, icon, _, exp = ns.Aura("target", i, "HARMFUL|PLAYER")
 			if not exists then break end
-			if f.showDebuffs and name and src == "player" and name:find("^Judgement") and n < #f.debuffs then
-				n = n + 1
-				local d = f.debuffs[n]
-				d.tex:SetTexture(icon)
-				d.label:SetText(exp and exp > 0 and ns.FmtTime(exp - now) or "")
-				d:Show()
-			end
+			n = n + 1
+			local d = f.debuffs[n]
+			pcall(d.tex.SetTexture, d.tex, icon)
+			if not (exp and exp > 0) and ljHere and name == lj.name then exp = lj.exp end
+			d.label:SetText(exp and exp > now and ns.FmtTime(exp - now) or "")
+			d:Show()
+		end
+		if n == 0 and ljHere and (InCombatLockdown() or ns.clean(UnitAffectingCombat("player"))) then
+			n = 1
+			local d = f.debuffs[1]
+			d.tex:SetTexture(lj.icon)
+			d.label:SetText(ns.FmtTime(lj.exp - now))
+			d:Show()
 		end
 		for i = n + 1, #f.debuffs do f.debuffs[i]:Hide() end
+		-- Buff row sits under the debuff row when there is one.
+		local b1 = f.buffs[1]
+		local want = n > 0 and "deb" or "bars"
+		if b1.fuiAt ~= want then
+			b1.fuiAt = want
+			b1:ClearAllPoints()
+			if n > 0 then
+				b1:SetPoint("TOPLEFT", f.debuffs[1], "BOTTOMLEFT", 0, -18)
+			else
+				b1:SetPoint("TOPLEFT", f.power, "BOTTOMLEFT", 0, -5)
+			end
+		end
 
 		-- Buffs
 		local shown = 0

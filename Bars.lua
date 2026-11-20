@@ -476,6 +476,31 @@ local function hoverReveal(r, pad, area)
 	end)
 end
 
+-- Center bars (+ XP bar under them): out of combat they only show while you
+-- hover that area (or hold a spell to drop on them). Always shown in combat.
+table.insert(ns.inits, function()
+	local center = ForeverUIBarCenter
+	if not center then return end
+	local function want(xp)
+		if InCombatLockdown() or ns.clean(UnitAffectingCombat("player")) then return 1 end
+		if GetCursorInfo() ~= nil then return 1 end
+		if mouseIn(center, 8) or (xp and xp:IsShown() and mouseIn(xp, 8)) then return 1 end
+		return 0
+	end
+	local function apply()
+		local xp = ForeverUIXP -- built by a later init
+		local a = want(xp)
+		if center:GetAlpha() ~= a then center:SetAlpha(a) end
+		if xp and xp:GetAlpha() ~= a then xp:SetAlpha(a) end
+	end
+	apply()
+	ns.Throttle(CreateFrame("Frame"), 0.05, apply)
+	local ev = CreateFrame("Frame")
+	ev:RegisterEvent("PLAYER_REGEN_DISABLED")
+	ev:RegisterEvent("PLAYER_REGEN_ENABLED")
+	ev:SetScript("OnEvent", apply)
+end)
+
 -- Right-side bars: hidden until you hover them (or hold a spell to drop on them).
 table.insert(ns.inits, function()
 	local right = ForeverUIBarRight
@@ -699,8 +724,21 @@ table.insert(ns.inits, function()
 		end
 	end
 
+	-- Bags draw in front of the action bars (which sit at HIGH strata).
+	local function raiseBags()
+		local function raise(cf)
+			if cf and cf:IsShown() then
+				if cf:GetFrameStrata() ~= "HIGH" then cf:SetFrameStrata("HIGH") end
+				if cf:GetFrameLevel() < 60 then cf:SetFrameLevel(60) end
+			end
+		end
+		raise(ContainerFrameCombinedBags)
+		for i = 1, (NUM_CONTAINER_FRAMES or 13) do raise(_G["ContainerFrame" .. i]) end
+	end
+
 	local function sync()
 		local open = anyBagOpen()
+		if open then raiseBags() end
 		if open and not bar:IsShown() then
 			place()
 			bar:Show()

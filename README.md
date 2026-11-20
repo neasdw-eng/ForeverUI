@@ -1,12 +1,21 @@
 # ForeverUI
 
 Custom flat UI for World of Warcraft: Forever, built around Retribution Paladin.
-Install: this folder lives at `_forever_/Interface/AddOns/ForeverUI`. `/reload` after edits.
+## Install
+1. Download this repo (Code -> Download ZIP) and unzip it.
+2. Rename the folder to `ForeverUI` and move it to
+   `World of Warcraft/_forever_/Interface/AddOns/ForeverUI`.
+3. Restart the game (or `/reload`) and enable ForeverUI in the AddOns list.
+
+Built for a Ret Paladin; the bars, frames, chat and minimap work for any class.
+Personal project, shared as-is.
 
 ## Keys
 - **Shift+B**: blessing wheel (casts on friendly target, else you; blessings they already have are grayed out)
 - **Shift+L**: show/hide quest list (hidden after each reload)
 - **Shift+V**: show/hide damage meter (hidden after each reload)
+- **Shift+C**: show/hide chat (Enter still opens it to type)
+- **Shift+N**: show/hide the minimap corner
 - **B**: open/close all bags via Blizzard's own Open All Bags (bag bar appears while open)
 - **Enter**: chat (input box hidden otherwise)
 
@@ -17,6 +26,9 @@ Install: this folder lives at `_forever_/Interface/AddOns/ForeverUI`. `/reload` 
 - Bottom – combat: `1`–`=` (slots 1–12)
 - Right side: two columns (slots 25–48), keys from WoW's Right bar bindings; hidden until hovered
   (or while holding a spell). A **FUI Reload** (`/reload`) macro is placed there once.
+- Center bars + XP bar: out of combat, shown only while hovered; always shown in combat.
+- Open bags draw in front of the action bars.
+- Target frame shows your debuffs on the target (Judgements etc.) with timers.
 - Player bars/icons fade to 20% out of combat (full with an attackable target).
 - Under the bars: aura, active seal + timer, your blessing on you + timer, Forbearance.
 - Party frames show the icon + time left of *your* blessing on each member.
