@@ -230,7 +230,6 @@ table.insert(ns.inits, function()
 	local BOTTOM = 44
 	local chatTop
 	-- Hide all chat tabs; always show the General window.
-	if FCF_SelectDockFrame and GENERAL_CHAT_DOCK then pcall(FCF_SelectDockFrame, chat) end
 	for i = 1, (NUM_CHAT_WINDOWS or 10) do
 		local tab = _G["ChatFrame" .. i .. "Tab"]
 		if tab and not tab.fuiHidden then
@@ -315,56 +314,25 @@ table.insert(ns.inits, function()
 	end
 	hideHeaders(tracker, 0)
 
-	-- Pin the quest list: top-right just left of the right bars, just below
-	-- the minimap. The hidden headers still take space, so shift up by them.
-	local gap, lastY
-	local function placeTracker()
-		local rb = ForeverUIBarRight
-		if not rb or InCombatLockdown() then return end
-		if not gap then
-			local top = tracker:GetTop()
-			local lowest
-			for _, h in ipairs(headers) do
-				local b = h:IsShown() and h:GetBottom()
-				if top and b and top - b < 120 and (not lowest or b < lowest) then lowest = b end
-			end
-			if top and lowest then gap = top - lowest end
-		end
-		local y = 16 + (gap or 0)
-		local p, rel, _, x, cy = tracker:GetPoint(1)
-		if rel ~= rb or p ~= "TOPRIGHT" or math.abs((cy or 0) - y) > 0.5 or tracker:GetNumPoints() ~= 1 then
-			tracker:ClearAllPoints()
-			tracker:SetPoint("TOPRIGHT", rb, "TOPLEFT", -10, y)
-		end
-	end
-	if C_Timer then C_Timer.After(1.5, placeTracker) end
-	ns.Throttle(CreateFrame("Frame"), 2, function()
-		hideHeaders(tracker, 0)
-		placeTracker()
-	end)
+	ns.Throttle(CreateFrame("Frame"), 2, function() hideHeaders(tracker, 0) end)
 
+	-- IMPORTANT: never call Hide/Show/SetPoint/Update on the tracker from
+	-- addon code. That runs Blizzard's tracker layout "tainted", and the next
+	-- quest update in combat then gets Blizzard's own action-bar layout
+	-- blocked (ADDON_ACTION_BLOCKED MainActionBar:SetPointBase ...).
+	-- Hidden = invisible + click-through. Position it with Edit Mode.
 	hooksecurefunc(tracker, "SetAlpha", function(self, a)
 		if hidden and a and a > 0 then self:SetAlpha(0) end
 	end)
-	-- Hidden = really hidden (Hide), not just invisible, so its quest lines
-	-- can't be clicked. In combat only alpha can change; we catch up after.
+	local muted = {}
 	local function apply()
 		tracker:SetAlpha(hidden and 0 or 1)
-		if InCombatLockdown() then return end
-		if hidden then
-			tracker:Hide()
-		elseif not tracker:IsShown() then
-			tracker:Show()
-			if tracker.Update then pcall(tracker.Update, tracker) end
-		end
+		ns.MouseTree(tracker, not hidden, muted)
 	end
-	tracker:HookScript("OnShow", function(self)
-		if hidden and not InCombatLockdown() then self:Hide() end
-	end)
-	local regen = CreateFrame("Frame")
-	regen:RegisterEvent("PLAYER_REGEN_ENABLED")
-	regen:SetScript("OnEvent", apply)
 	apply()
+	ns.Throttle(CreateFrame("Frame"), 0.5, function()
+		if hidden then ns.MouseTree(tracker, false, muted) end -- new quest lines
+	end)
 	local btn = CreateFrame("Button", "ForeverUIQuestToggle", UIParent)
 	btn:SetScript("OnClick", function()
 		hidden = not hidden
@@ -378,7 +346,7 @@ table.insert(ns.inits, function()
 	end
 	bind()
 	owner:RegisterEvent("PLAYER_REGEN_ENABLED")
-	owner:SetScript("OnEvent", function() bind(); apply() end)
+	owner:SetScript("OnEvent", bind)
 end)
 
 ---------------------------------------------------------------------------
@@ -562,17 +530,7 @@ table.insert(ns.inits, function()
 		pcall(SetCVar, "whisperMode", "inline")
 		pcall(SetCVar, "bnWhisperMode", "inline")
 	end
-	local function backToGeneral()
-		for _, name in ipairs(CHAT_FRAMES or {}) do
-			local f = _G[name]
-			if f and f ~= ChatFrame1 and f.isTemporary and FCF_Close then pcall(FCF_Close, f) end
-		end
-		if FCF_SelectDockFrame and GENERAL_CHAT_DOCK and ChatFrame1 then pcall(FCF_SelectDockFrame, ChatFrame1) end
-	end
-	backToGeneral()
-	if FCF_OpenTemporaryWindow and C_Timer then
-		hooksecurefunc("FCF_OpenTemporaryWindow", function() C_Timer.After(0, backToGeneral) end)
-	end
+	-- (No FCF_* calls here: they taint Blizzard's chat globals.)
 end)
 
 ---------------------------------------------------------------------------
@@ -612,24 +570,18 @@ end)
 
 ---------------------------------------------------------------------------
 -- Shift+N toggles the minimap corner: map, zone name, magnifier, clock.
+-- Alpha + click-through only (Hide/Show on Blizzard's managed frames taints
+-- their layout code; see the quest tracker note).
 ---------------------------------------------------------------------------
 table.insert(ns.inits, function()
 	local hidden = false
-	local frames = { MinimapCluster, Minimap }
-	local function set(f, show)
-		if not f then return end
-		if f:IsProtected() and InCombatLockdown() then
-			f:SetAlpha(show and 1 or 0) -- can't Hide/Show it now; finish after combat
-			return
-		end
-		if f:GetAlpha() < 1 then f:SetAlpha(1) end
-		if show and not f:IsShown() then f:Show() elseif not show and f:IsShown() then f:Hide() end
-	end
+	local muted = {}
 	local function apply()
-		for _, f in ipairs(frames) do set(f, not hidden) end
-	end
-	for _, f in ipairs(frames) do
-		if f then f:HookScript("OnShow", function(self) if hidden then set(self, false) end end) end
+		for _, f in ipairs({ MinimapCluster, Minimap }) do
+			if f then f:SetAlpha(hidden and 0 or 1) end
+		end
+		if MinimapCluster then ns.MouseTree(MinimapCluster, not hidden, muted) end
+		if Minimap then ns.MouseTree(Minimap, not hidden, muted) end
 	end
 	local btn = CreateFrame("Button", "ForeverUIMapToggle", UIParent)
 	btn:SetScript("OnClick", function() hidden = not hidden; apply() end)
@@ -641,5 +593,5 @@ table.insert(ns.inits, function()
 	end
 	bind()
 	owner:RegisterEvent("PLAYER_REGEN_ENABLED")
-	owner:SetScript("OnEvent", function() bind(); apply() end)
+	owner:SetScript("OnEvent", bind)
 end)

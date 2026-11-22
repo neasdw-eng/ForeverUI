@@ -345,6 +345,27 @@ loader:SetScript("OnEvent", function(self, event)
 	end
 end)
 
+-- Turn the mouse off (or back on) for a frame and everything inside it,
+-- without Hide/Show. `store` remembers which frames we turned off.
+function ns.MouseTree(root, enable, store)
+	if enable then
+		for f in pairs(store) do
+			if not InCombatLockdown() or not f:IsProtected() then pcall(f.EnableMouse, f, true) end
+			store[f] = nil
+		end
+		return
+	end
+	local function walk(f, depth)
+		if depth > 6 or (f.IsForbidden and f:IsForbidden()) then return end
+		if f.IsMouseEnabled and f:IsMouseEnabled() and not (f:IsProtected() and InCombatLockdown()) then
+			if pcall(f.EnableMouse, f, false) then store[f] = true end
+		end
+		local ok, kids = pcall(function() return { f:GetChildren() } end)
+		if ok then for _, c in ipairs(kids) do walk(c, depth + 1) end end
+	end
+	walk(root, 0)
+end
+
 -- Report exactly which protected action got blocked, if any.
 local watch = CreateFrame("Frame")
 watch:RegisterEvent("ADDON_ACTION_BLOCKED")
@@ -444,6 +465,42 @@ SlashCmdList.FOREVERUI = function(msg)
 			end
 		end
 		walk(tr, 2, "T")
+		return
+	end
+	if msg and msg:lower():find("taint") then
+		-- List Blizzard globals / frame fields that ForeverUI has tainted.
+		local out, n = {}, 0
+		local function note(s) if s:find("fuiBorder") or s:find("^ChatFrame1%.") then return end n = n + 1; if n <= 40 then out[#out + 1] = s end end
+		for k in pairs(_G) do
+			if type(k) == "string" then
+				local ok, who = issecurevariable(k)
+				if not ok and who == ADDON and not k:find("^ForeverUI") and not k:find("^SLASH_FOREVERUI") then note("G." .. k) end
+			end
+		end
+		local seen = {}
+		local function scan(t, path, depth)
+			if type(t) ~= "table" or seen[t] then return end
+			seen[t] = true
+			for k, v in pairs(t) do
+				if type(k) == "string" then
+					local ok, who = issecurevariable(t, k)
+					if not ok and who == ADDON and not k:find("^fui") and not k:find("^_fui") then note(path .. "." .. k) end
+					if depth > 0 and type(v) == "table" and k ~= "0" and not (v.IsForbidden and v:IsForbidden()) then
+						scan(v, path .. "." .. k, depth - 1)
+					end
+				end
+			end
+		end
+		for _, name in ipairs({ "EditModeManagerFrame", "MainActionBar", "MainMenuBar", "MultiBarBottomLeft", "MultiBarBottomRight",
+			"MultiBarRight", "MultiBarLeft", "StanceBar", "StatusTrackingBarManager", "UIParentBottomManagedFrameContainer",
+			"UIParentRightManagedFrameContainer", "ObjectiveTrackerFrame", "MinimapCluster", "Minimap", "BagsBar", "MicroMenu",
+			"MicroMenuContainer", "GamepadMainActionBarFrame", "GamepadSpellFlyout", "ActionBarController", "ActionButton1",
+			"MainMenuBarBackpackButton", "ContainerFrameCombinedBags", "ContainerFrame1", "ChatFrame1", "DamageMeter",
+			"UIParent", "EditModeSystemSelectionLayout", "PlayerFrame", "TargetFrame", "PartyFrame", "BuffFrame" }) do
+			local f = _G[name]
+			if f then pcall(scan, f, name, 1) end
+		end
+		print("|cffE8B04AFUI taint|r " .. n .. " tainted: " .. table.concat(out, ", "))
 		return
 	end
 	if msg and msg:lower():find("mapicons") then

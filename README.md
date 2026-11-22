@@ -51,6 +51,7 @@ Personal project, shared as-is.
 - `/fui cd` – log of action cooldown updates (debug)
 - `/fui seal` / `/fui sealtest` – seal tracking log / spellbook check (debug)
 - `/fui track` – minimap tracking button geometry (debug)
+- `/fui taint` – list Blizzard globals/fields this addon has tainted (should only show `GetMinimapShape`)
 - **FUI Rebuff** macro – casts missing aura / Find Minerals / Find Treasure
 
 ## Files
@@ -66,6 +67,10 @@ Personal project, shared as-is.
   `ns.clean()` before logic and passes raw values only to display widgets.
 - In combat Forever returns no aura data for the player (or party): seal and
   blessing icons keep the last state seen and count down from their timers.
+- Never call Hide/Show/SetPoint on Blizzard's managed frames (quest tracker, minimap
+  cluster) or FCF_* chat functions: it taints their layout and blocks Blizzard's own
+  action-bar layout in combat. Hiding is alpha + click-through; move the quest list
+  with Edit Mode.
 - Whispers are kept inline in General (no pop-out tabs, since tabs are hidden).
 - Blizzard's protected bars can't be moved; we build our own secure buttons on the
   same action slots and make Blizzard's invisible + click-through.
