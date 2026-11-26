@@ -503,6 +503,19 @@ SlashCmdList.FOREVERUI = function(msg)
 		print("|cffE8B04AFUI taint|r " .. n .. " tainted: " .. table.concat(out, ", "))
 		return
 	end
+	if msg and msg:lower():find("wheel") then
+		if ns.wheelInfo then ns.wheelInfo() end
+		return
+	end
+	if msg and msg:lower():find("vitals") then
+		local function d(v) return ns.IsSecret(v) and "SECRET" or tostring(v) end
+		print("|cffE8B04AFUI vitals|r hp", d(UnitHealth("player")), d(UnitHealthMax("player")), "mp", d(UnitPower("player")), d(UnitPowerMax("player")),
+			"combat", tostring(UnitAffectingCombat("player")), "lock", tostring(InCombatLockdown()),
+			"alpha", ForeverUIPlayer and d(ForeverUIPlayer:GetAlpha()) or "?", "pct", d(UnitHealthPercent and UnitHealthPercent("player")),
+			"curve", tostring(C_CurveUtil ~= nil), "ppct", tostring(UnitPowerPercent ~= nil),
+			"fade", ns.fadeDebug and ns.fadeDebug.mode or "?")
+		return
+	end
 	if msg and msg:lower():find("mapicons") then
 		-- List visible named frames whose centre is over the minimap.
 		local l, r, t, b = Minimap:GetLeft(), Minimap:GetRight(), Minimap:GetTop(), Minimap:GetBottom()

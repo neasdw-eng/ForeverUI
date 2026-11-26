@@ -131,9 +131,13 @@ table.insert(ns.inits, function()
 				-- its icon plus the time left. In combat aura data is unavailable,
 				-- so keep the last one seen and let its timer run down.
 				if isPaladin then
-					if not InCombatLockdown() then
+					if ns.AurasReadable() then
 						local name, icon, _, exp = myBlessing(u)
 						f.bName, f.bIcon, f.bExp = name, icon, (exp and exp > 0) and exp or nil
+						f.bAt = now
+					else
+						local c = ns.BlessingCastOn(u)
+						if c and c.at > (f.bAt or 0) then f.bName, f.bIcon, f.bExp, f.bAt = c.name, c.icon, c.exp, c.at end
 					end
 					if dead or off then
 						f.tag:Hide()

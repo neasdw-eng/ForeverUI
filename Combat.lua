@@ -224,6 +224,51 @@ local BLESSINGS = {
 	"Blessing of Light", "Blessing of Sanctuary",
 }
 
+-- Highest rank you know of a spell, found by walking your spellbook.
+-- Returns spellID, "Rank N" (either may be nil). A plain "/cast Name" was
+-- casting an old rank, so the wheel casts "Name(Rank N)" explicitly.
+local function rankNum(sub) return sub and tonumber(tostring(sub):match("(%d+)")) or 0 end
+local function subtext(id)
+	local sub
+	if C_Spell and C_Spell.GetSpellSubtext then sub = C_Spell.GetSpellSubtext(id)
+	elseif GetSpellSubtext then sub = GetSpellSubtext(id) end
+	sub = ns.clean(sub)
+	return (sub and sub ~= "") and sub or nil
+end
+function ns.HighestRank(name)
+	local bestId, bestSub, bestRank, bestIdx = nil, nil, -1, -1
+	local function consider(idx, sName, id, sub)
+		if sName ~= name or not id then return end
+		sub = sub or subtext(id)
+		local r = rankNum(sub)
+		if r > bestRank or (r == bestRank and idx > bestIdx) then bestId, bestSub, bestRank, bestIdx = id, sub, r, idx end
+	end
+	if C_SpellBook and C_SpellBook.GetNumSpellBookSkillLines and C_SpellBook.GetSpellBookItemInfo then
+		local bank = Enum.SpellBookSpellBank.Player
+		for line = 1, C_SpellBook.GetNumSpellBookSkillLines() do
+			local info = C_SpellBook.GetSpellBookSkillLineInfo(line)
+			if info then
+				for i = info.itemIndexOffset + 1, info.itemIndexOffset + info.numSpellBookItems do
+					local ok, it = pcall(C_SpellBook.GetSpellBookItemInfo, i, bank)
+					if ok and it and it.spellID then
+						local sName = ns.clean(it.name) or ns.clean(C_Spell.GetSpellName(it.spellID))
+						consider(i, sName, it.spellID, (it.subName and it.subName ~= "") and it.subName or nil)
+					end
+				end
+			end
+		end
+	elseif GetNumSpellTabs and GetSpellBookItemName then
+		for tab = 1, GetNumSpellTabs() do
+			local _, _, offset, num = GetSpellTabInfo(tab)
+			for i = offset + 1, offset + num do
+				local sName, sub, id = GetSpellBookItemName(i, "spell")
+				consider(i, sName, id, (sub and sub ~= "") and sub or nil)
+			end
+		end
+	end
+	return bestId, bestSub
+end
+
 table.insert(ns.inits, function()
 	local wheel = CreateFrame("Frame", "ForeverUIBuffWheel", UIParent, "SecureFrameTemplate")
 	wheel:SetSize(240, 240)
@@ -298,7 +343,7 @@ table.insert(ns.inits, function()
 				h:SetColorTexture(1, 1, 1, 0.2)
 				b:SetScript("OnEnter", function(self)
 					GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-					GameTooltip:SetText(self.spell)
+					GameTooltip:SetText(self.spell .. (self.rankSub and (" (" .. self.rankSub .. ")") or ""))
 					GameTooltip:Show()
 				end)
 				b:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -306,8 +351,10 @@ table.insert(ns.inits, function()
 				items[i] = b
 			end
 			b.spell = k.spell
-			b:SetAttribute("macrotext", "/cast [@target,help,nodead][@player] " .. k.spell)
-			b.tex:SetTexture(k.icon)
+			local id, sub = ns.HighestRank(k.spell)
+			b.rankId, b.rankSub = id, sub
+			b:SetAttribute("macrotext", "/cast [@target,help,nodead][@player] " .. k.spell .. (sub and ("(" .. sub .. ")") or ""))
+			b.tex:SetTexture((id and ns.SpellIcon(id)) or k.icon)
 			local a = (i - 1) / math.max(n, 1) * 2 * math.pi - math.pi / 2
 			b:ClearAllPoints()
 			b:SetPoint("CENTER", wheel, "CENTER", R * math.cos(a), -R * math.sin(a))
@@ -316,6 +363,15 @@ table.insert(ns.inits, function()
 		for i = n + 1, #items do items[i]:Hide() end
 	end
 	build()
+	if C_Timer then C_Timer.After(3, build); C_Timer.After(10, build) end -- rank text can load late
+	ns.wheelInfo = function()
+		for _, b in ipairs(items) do
+			if b:IsShown() then
+				print(string.format("|cffE8B04AFUI wheel|r %s -> id %s %s | %s", tostring(b.spell), tostring(b.rankId),
+					tostring(b.rankSub), tostring(b:GetAttribute("macrotext"))))
+			end
+		end
+	end
 
 	local owner = CreateFrame("Frame")
 	local function bind()

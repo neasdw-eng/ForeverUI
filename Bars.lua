@@ -396,13 +396,18 @@ local cursorWatch = CreateFrame("Frame")
 local arranging = false
 local function syncArrangeMode()
 	if InCombatLockdown() then return end
-	local holding = GetCursorInfo() ~= nil
-	if holding == arranging then return end
-	arranging = holding
+	local kind = GetCursorInfo()
+	local holding = kind ~= nil
+	-- Raise the bars over everything only for spells/macros; with an item on
+	-- the cursor the bags must stay on top so you can drop it in a bag slot.
+	local raise = holding and kind ~= "item"
+	local state = holding and (raise and "raise" or "item") or false
+	if state == arranging then return end
+	arranging = state
 	for _, b in ipairs(buttons) do b:SetAttribute("type", holding and "fuiarrange" or "action") end
 	for _, bar in ipairs({ ForeverUIBarCenter, ForeverUIBarRight }) do
-		bar:SetFrameStrata(holding and "TOOLTIP" or "HIGH")
-		if holding then bar:SetFrameLevel(200) else bar:SetFrameLevel(20) end
+		bar:SetFrameStrata(raise and "TOOLTIP" or "HIGH")
+		if raise then bar:SetFrameLevel(200) else bar:SetFrameLevel(20) end
 	end
 	dbg("arrange mode", tostring(holding))
 end
@@ -484,6 +489,7 @@ table.insert(ns.inits, function()
 	local function want(xp)
 		if InCombatLockdown() or ns.clean(UnitAffectingCombat("player")) then return 1 end
 		if GetCursorInfo() ~= nil then return 1 end
+		if ns.MouseOverBags and ns.MouseOverBags() then return 0 end
 		if mouseIn(center, 8) or (xp and xp:IsShown() and mouseIn(xp, 8)) then return 1 end
 		return 0
 	end
@@ -728,12 +734,20 @@ table.insert(ns.inits, function()
 	local function raiseBags()
 		local function raise(cf)
 			if cf and cf:IsShown() then
-				if cf:GetFrameStrata() ~= "HIGH" then cf:SetFrameStrata("HIGH") end
-				if cf:GetFrameLevel() < 60 then cf:SetFrameLevel(60) end
+				-- DIALOG is above our bars (HIGH). Strata carries to every item
+				-- button inside; a higher frame level alone did not.
+				if cf:GetFrameStrata() ~= "DIALOG" then cf:SetFrameStrata("DIALOG") end
 			end
 		end
 		raise(ContainerFrameCombinedBags)
 		for i = 1, (NUM_CONTAINER_FRAMES or 13) do raise(_G["ContainerFrame" .. i]) end
+	end
+
+	ns.MouseOverBags = function()
+		local function over(cf) return cf and cf:IsShown() and cf:IsMouseOver() end
+		if over(ContainerFrameCombinedBags) then return true end
+		for i = 1, (NUM_CONTAINER_FRAMES or 13) do if over(_G["ContainerFrame" .. i]) then return true end end
+		return false
 	end
 
 	local function sync()

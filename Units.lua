@@ -157,6 +157,38 @@ local function auraBySpellId(id)
 	return a
 end
 
+-- Buff lists can only be trusted fully out of combat. (Checking just one of
+-- the two combat flags let an empty in-combat list wipe the blessing icons.)
+function ns.AurasReadable()
+	return not InCombatLockdown() and not ns.clean(UnitAffectingCombat("player"))
+end
+
+-- Blessings you cast, by target name, so icons can follow recasts in combat
+-- when the game hides buff lists. Durations are the Classic ones (5 / 15 min).
+local blessCasts, pendingTarget = {}, nil
+local blessEv = CreateFrame("Frame")
+pcall(blessEv.RegisterUnitEvent, blessEv, "UNIT_SPELLCAST_SENT", "player")
+pcall(blessEv.RegisterUnitEvent, blessEv, "UNIT_SPELLCAST_SUCCEEDED", "player")
+blessEv:SetScript("OnEvent", function(_, event, unit, a1, a2, a3)
+	if event == "UNIT_SPELLCAST_SENT" then
+		pendingTarget = ns.clean(a1)
+		return
+	end
+	local id = ns.clean(a2)
+	local name = id and spellName(id)
+	if not name or not (name:find("^Blessing of") or name:find("^Greater Blessing of")) then return end
+	local who = pendingTarget
+	if not who or who == "" then who = UnitName("player") end
+	who = who:match("^[^-]+") or who
+	local now = GetTime()
+	blessCasts[who] = { name = name, icon = ns.SpellIcon(id), at = now,
+		exp = now + (name:find("^Greater") and 900 or 300) }
+end)
+function ns.BlessingCastOn(unit)
+	local n = ns.clean(UnitName(unit))
+	return n and blessCasts[n]
+end
+
 -- Decision log for /fui seal (only records changes).
 ns.sealLog = {}
 local lastReason
@@ -390,11 +422,82 @@ table.insert(ns.inits, function()
 
 	-- Faded to 20% out of combat, full in combat (SetAlpha is allowed in combat).
 	-- Full opacity in combat or with an enemy targeted.
+	-- Forever hides your current health and mana from addons even out of
+	-- combat, so "above 75%?" can't be tested in Lua. Instead a curve turns
+	-- each percent into an opacity (<=75%: 1, above: 0.2) and the game applies
+	-- it: health on the frame, mana on an inner wrapper. Opacities multiply,
+	-- so out of combat (not hovering): both high = 0.04 (effectively hidden),
+	-- one low = 0.2, both low = 1.
+	local wrap = CreateFrame("Frame", nil, f)
+	wrap:SetAllPoints()
+	wrap:SetFrameLevel(f:GetFrameLevel())
+	for _, c in ipairs({ f:GetChildren() }) do
+		if c ~= wrap then
+			local lvl = c:GetFrameLevel()
+			c:SetParent(wrap)
+			c:SetFrameLevel(lvl)
+		end
+	end
+	for _, r in ipairs({ f:GetRegions() }) do r:SetParent(wrap) end
+	f.fadeWrap = wrap
+
+	local curve
+	if C_CurveUtil and C_CurveUtil.CreateCurve then
+		local ok, c = pcall(C_CurveUtil.CreateCurve)
+		if ok and c then
+			pcall(c.AddPoint, c, 0, 1)
+			pcall(c.AddPoint, c, 0.75, 1)
+			pcall(c.AddPoint, c, 0.7501, 0.2)
+			pcall(c.AddPoint, c, 1, 0.2)
+			curve = c
+		end
+	end
+	local function factor(kind)
+		if not curve then return nil end
+		local ok, v
+		if kind == "hp" then
+			if not UnitHealthPercent then return nil end
+			ok, v = pcall(UnitHealthPercent, "player", false, curve)
+		else
+			if (ns.clean(UnitPowerMax("player")) or 0) == 0 then return 1 end
+			if not UnitPowerPercent then return nil end
+			ok, v = pcall(UnitPowerPercent, "player", (Enum and Enum.PowerType and Enum.PowerType.Mana) or 0, false, curve)
+		end
+		if ok and v ~= nil then return v end
+	end
+	-- Plain fallback when the numbers are readable.
+	local function plainFactor(cur, max)
+		cur, max = ns.clean(cur), ns.clean(max)
+		if not cur or not max then return nil end
+		if max == 0 then return 1 end
+		return (cur / max > 0.75) and 0.2 or 1
+	end
+	ns.fadeDebug = {}
+
 	local function combatFade(inCombat)
 		local enemy = UnitExists("target") and ns.clean(UnitCanAttack("player", "target"))
 			and not ns.clean(UnitIsDeadOrGhost("target"))
-		f:SetAlpha((inCombat or UnitAffectingCombat("player") or enemy) and 1 or 0.2)
+		local fa, wa, mode = 1, 1, "combat"
+		if not (inCombat or UnitAffectingCombat("player") or enemy) then
+			local l, r, t, b = f:GetLeft(), f:GetRight(), f:GetTop(), f:GetBottom()
+			local x, y = GetCursorPosition()
+			local sc = f:GetEffectiveScale()
+			x, y = x / sc, y / sc
+			local over = l and x >= l - 10 and x <= r + 40 and y <= t + 10 and y >= b - 60
+			if over then
+				fa, wa, mode = 0.2, 1, "hover"
+			else
+				fa = plainFactor(UnitHealth("player"), UnitHealthMax("player")) or factor("hp")
+				wa = plainFactor(UnitPower("player"), UnitPowerMax("player")) or factor("mp")
+				mode = "resources"
+				if fa == nil or wa == nil then fa, wa, mode = 0.2, 1, "fallback" end
+			end
+		end
+		ns.fadeDebug.mode = mode
+		if not pcall(f.SetAlpha, f, fa) then f:SetAlpha(0.2); ns.fadeDebug.mode = mode .. " (frame alpha refused)" end
+		if not pcall(wrap.SetAlpha, wrap, wa) then wrap:SetAlpha(1); ns.fadeDebug.mode = ns.fadeDebug.mode .. " (wrap alpha refused)" end
 	end
+	ns.Throttle(CreateFrame("Frame"), 0.1, function() combatFade() end)
 	local fade = CreateFrame("Frame")
 	fade:RegisterEvent("PLAYER_REGEN_DISABLED")
 	fade:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -420,7 +523,7 @@ table.insert(ns.inits, function()
 	f.powerLabel:SetFont(ns.font, 9, "OUTLINE")
 
 	-- Judgement range indicator, right of the health/mana bars
-	f.judge = ns.Icon(f, 24)
+	f.judge = ns.Icon(f.fadeWrap or f, 24)
 	f.judge:SetPoint("TOPLEFT", f.hp, "TOPRIGHT", 6, 0)
 
 	local isPaladin = select(2, UnitClass("player")) == "PALADIN"
@@ -485,11 +588,15 @@ table.insert(ns.inits, function()
 
 		-- Your blessing on you (only yours). Aura data is hidden in combat:
 		-- keep the last one seen and let its timer run down.
-		if not InCombatLockdown() then
+		if ns.AurasReadable() then
 			local bName, bIcon, _, bExp = ns.FindAura("player", "HELPFUL", function(n, src)
 				return src == "player" and (n:find("^Blessing of") or n:find("^Greater Blessing of"))
 			end)
 			f.bName, f.bIcon, f.bExp = bName, bIcon, (bExp and bExp > 0) and bExp or nil
+			f.bAt = now
+		else
+			local c = ns.BlessingCastOn("player")
+			if c and c.at > (f.bAt or 0) then f.bName, f.bIcon, f.bExp, f.bAt = c.name, c.icon, c.exp, c.at end
 		end
 		local bLeft = f.bExp and (f.bExp - now)
 		if f.bName and not (bLeft and bLeft <= 0) then

@@ -582,6 +582,16 @@ table.insert(ns.inits, function()
 		end
 		if MinimapCluster then ns.MouseTree(MinimapCluster, not hidden, muted) end
 		if Minimap then ns.MouseTree(Minimap, not hidden, muted) end
+		-- The player arrow and map blips are drawn by the game engine and ignore
+		-- alpha, so also park the map itself off screen while hidden.
+		if Minimap and not (Minimap:IsProtected() and InCombatLockdown()) then
+			Minimap:ClearAllPoints()
+			if hidden then
+				Minimap:SetPoint("BOTTOMLEFT", UIParent, "TOPRIGHT", 2000, 2000)
+			else
+				Minimap:SetPoint(unpack(ns.layout.minimap))
+			end
+		end
 	end
 	local btn = CreateFrame("Button", "ForeverUIMapToggle", UIParent)
 	btn:SetScript("OnClick", function() hidden = not hidden; apply() end)
