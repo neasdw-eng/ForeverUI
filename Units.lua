@@ -802,3 +802,95 @@ table.insert(ns.inits, function()
 		end
 	end)
 end)
+
+---------------------------------------------------------------------------
+-- Blessing watchdog: find out what removes your blessings.
+-- 1) Combat log: every aura-removed / dispel event for a Blessing on you or
+--    your party, with who caused it (if the client gives addons the log).
+-- 2) Snapshot: blessings on you at the start of a fight vs. after it.
+-- 3) Your own casts (blessings, auras, seals) with their target, since a
+--    paladin's new blessing on someone replaces their old one.
+-- Anything suspicious prints in chat; /fui bufflog shows the last 20 entries.
+---------------------------------------------------------------------------
+do
+	local log = {}
+	ns.buffLog = log
+	local function add(msg, loud)
+		local line = date("%H:%M:%S") .. " " .. msg
+		table.insert(log, line)
+		if #log > 40 then table.remove(log, 1) end
+		if loud then print("|cffE8B04AFUI blessings|r " .. msg) end
+	end
+	local function isBless(n) return n and (n:find("^Blessing of") or n:find("^Greater Blessing of")) end
+	local function myBlessings()
+		local t = {}
+		for i = 1, 40 do
+			local exists, name, _, _, _, src = ns.Aura("player", i, "HELPFUL")
+			if not exists then break end
+			if isBless(name) then t[name] = ns.clean(UnitName(src or "")) or "?" end
+		end
+		return t
+	end
+
+	local ev = CreateFrame("Frame")
+	local before
+	ev:RegisterEvent("PLAYER_REGEN_DISABLED")
+	ev:RegisterEvent("PLAYER_REGEN_ENABLED")
+	pcall(ev.RegisterUnitEvent, ev, "UNIT_SPELLCAST_SENT", "player")
+	pcall(ev.RegisterUnitEvent, ev, "UNIT_SPELLCAST_SUCCEEDED", "player")
+	local gotLog = pcall(ev.RegisterEvent, ev, "COMBAT_LOG_EVENT_UNFILTERED")
+	local sentTarget
+	local REMOVE = { SPELL_AURA_REMOVED = true, SPELL_AURA_BROKEN = true, SPELL_AURA_BROKEN_SPELL = true,
+		SPELL_DISPEL = true, SPELL_STOLEN = true }
+	ev:SetScript("OnEvent", function(_, event, a1, a2, a3)
+		if event == "PLAYER_REGEN_DISABLED" then
+			before = ns.AurasReadable() and myBlessings() or before
+			-- Regen-disabled fires as combat starts; lists may already be hidden.
+			if not before or next(before) == nil then before = ns.lastBlessSnap end
+			return
+		elseif event == "PLAYER_REGEN_ENABLED" then
+			C_Timer.After(0.5, function()
+				local after = myBlessings()
+				for name, who in pairs(before or {}) do
+					if not after[name] then
+						add("|cffff6060" .. name .. "|r (from " .. who .. ") was on you before the fight and is gone now", true)
+					end
+				end
+				ns.lastBlessSnap = after
+			end)
+			return
+		elseif event == "UNIT_SPELLCAST_SENT" then
+			sentTarget = ns.clean(a2)
+			return
+		elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+			local id = ns.clean(a3)
+			local name = id and ((C_Spell and C_Spell.GetSpellName and ns.clean(C_Spell.GetSpellName(id))) or (GetSpellInfo and GetSpellInfo(id)))
+			if isBless(name) then
+				local tgt = (sentTarget and sentTarget ~= "") and sentTarget or UnitName("player")
+				add("you cast " .. name .. " on " .. tgt .. (InCombatLockdown() and " (in combat)" or ""),
+					InCombatLockdown() and tgt == UnitName("player"))
+			end
+			return
+		end
+		-- combat log
+		local ok, _, sub, _, _, srcName, _, _, dstGUID, dstName, _, _, _, spellName, _, _, extraName =
+			pcall(CombatLogGetCurrentEventInfo)
+		if not ok then return end
+		sub, spellName, extraName = ns.clean(sub), ns.clean(spellName), ns.clean(extraName)
+		if not sub or not REMOVE[sub] then return end
+		local blessing = (sub == "SPELL_DISPEL" or sub == "SPELL_STOLEN") and extraName or spellName
+		if not isBless(blessing) then return end
+		dstGUID, dstName, srcName = ns.clean(dstGUID), ns.clean(dstName) or "?", ns.clean(srcName) or "?"
+		local onMe = dstGUID and dstGUID == UnitGUID("player")
+		if sub == "SPELL_AURA_REMOVED" then
+			add(blessing .. " removed from " .. dstName .. (InCombatLockdown() and " (in combat)" or ""), onMe and InCombatLockdown())
+		else
+			add("|cffff6060" .. blessing .. "|r on " .. dstName .. " " .. sub:lower():gsub("spell_", ""):gsub("_", " ")
+				.. " by " .. srcName .. (sub == "SPELL_DISPEL" and (" (" .. (spellName or "?") .. ")") or ""), true)
+		end
+	end)
+	C_Timer.After(3, function()
+		ns.lastBlessSnap = myBlessings()
+		add("watching blessings (combat log " .. (gotLog and "available" or "NOT available") .. ")")
+	end)
+end

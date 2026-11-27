@@ -516,6 +516,46 @@ SlashCmdList.FOREVERUI = function(msg)
 			"fade", ns.fadeDebug and ns.fadeDebug.mode or "?")
 		return
 	end
+	if msg and msg:lower():find("^find ") then
+		-- /fui find <text>: which frame shows this text?
+		local want = msg:sub(6):lower()
+		local seen, hits = {}, 0
+		local function path(f)
+			local p = {}
+			while f and f ~= UIParent and #p < 8 do
+				p[#p + 1] = (f.GetDebugName and f:GetDebugName()) or f:GetName() or "?"
+				f = f:GetParent()
+			end
+			return table.concat(p, " < ")
+		end
+		local function walk(f, depth)
+			if depth > 8 or seen[f] or (f.IsForbidden and f:IsForbidden()) then return end
+			seen[f] = true
+			local ok, regions = pcall(function() return { f:GetRegions() } end)
+			if ok then
+				for _, r in ipairs(regions) do
+					if r.GetText then
+						local okT, t = pcall(r.GetText, r)
+						if okT and type(t) == "string" and not ns.IsSecret(t) and t:lower():find(want, 1, true) then
+							hits = hits + 1
+							print("|cffE8B04AFUI find|r " .. path(f) .. " strata " .. f:GetFrameStrata())
+						end
+					end
+				end
+			end
+			local okC, kids = pcall(function() return { f:GetChildren() } end)
+			if okC then for _, c in ipairs(kids) do walk(c, depth + 1) end end
+		end
+		walk(UIParent, 0)
+		print("|cffE8B04AFUI find|r " .. hits .. " hit(s) for '" .. want .. "'")
+		return
+	end
+	if msg and msg:lower():find("bufflog") then
+		local l = ns.buffLog or {}
+		if #l == 0 then print("|cffE8B04AFUI blessings|r nothing logged yet") end
+		for i = math.max(1, #l - 19), #l do print("|cffE8B04AFUI|r " .. l[i]) end
+		return
+	end
 	if msg and msg:lower():find("mapicons") then
 		-- List visible named frames whose centre is over the minimap.
 		local l, r, t, b = Minimap:GetLeft(), Minimap:GetRight(), Minimap:GetTop(), Minimap:GetBottom()

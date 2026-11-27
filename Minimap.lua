@@ -605,3 +605,42 @@ table.insert(ns.inits, function()
 	owner:RegisterEvent("PLAYER_REGEN_ENABLED")
 	owner:SetScript("OnEvent", bind)
 end)
+
+---------------------------------------------------------------------------
+-- Hide the "World refresh in N Minutes" banner (ShardTransferImminentFrame).
+---------------------------------------------------------------------------
+table.insert(ns.inits, function()
+	-- It fades itself in with an animation (which ignores SetAlpha), so park
+	-- it under a hidden frame of ours. It's a plain notice parented to
+	-- UIParent, not part of any managed layout, so this doesn't taint layout.
+	local sink = CreateFrame("Frame")
+	sink:Hide()
+	local function quiet(f)
+		if not f or f.fuiQuiet then return end
+		f.fuiQuiet = true
+		f:SetParent(sink)
+		hooksecurefunc(f, "SetParent", function(self, p) if p ~= sink then self:SetParent(sink) end end)
+	end
+	-- The banner and its little arrow icon: every ShardTransfer* frame
+	-- parented straight to UIParent.
+	local function quietAll()
+		for name, obj in pairs(_G) do
+			if type(name) == "string" and name:find("^ShardTransfer") and type(obj) == "table"
+				and obj.GetParent and obj.SetParent and not (obj.IsForbidden and obj:IsForbidden())
+				and (obj:GetParent() == UIParent or obj:GetParent() == sink) then
+				quiet(obj)
+			end
+		end
+	end
+	quietAll()
+	ns.shardQuiet = quietAll
+	-- In case it's created later (load-on-demand).
+	if not _G.ShardTransferImminentFrame then
+		local t = 0
+		ns.Throttle(CreateFrame("Frame"), 2, function(self)
+			t = t + 1
+			if _G.ShardTransferImminentFrame then quietAll(); self:SetScript("OnUpdate", nil) end
+			if t > 60 then self:SetScript("OnUpdate", nil) end
+		end)
+	end
+end)
