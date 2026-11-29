@@ -59,6 +59,18 @@ table.insert(ns.inits, function()
 		f.value = ns.Text(overlay, 12, "RIGHT")
 		f.value:SetPoint("RIGHT", -8, 0)
 
+		-- Level, shown after the name while you hover the frame.
+		f.lvl = ns.Text(overlay, 11)
+		f.lvl:SetPoint("LEFT", f.name, "RIGHT", 6, 0)
+		f.lvl:SetTextColor(unpack(C.muted))
+		f.lvl:Hide()
+		f:HookScript("OnEnter", function(self)
+			local l = ns.clean(UnitLevel(self.unit))
+			self.lvl:SetText("Lv " .. ((l and l > 0) and l or "??"))
+			self.lvl:Show()
+		end)
+		f:HookScript("OnLeave", function(self) self.lvl:Hide() end)
+
 		-- Blessing tag (dark pill left of the health number)
 		f.tag = CreateFrame("Frame", nil, overlay)
 		f.tag:SetSize(56, 16)

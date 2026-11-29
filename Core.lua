@@ -147,11 +147,15 @@ ns.CLOSE_AFTER_CAST = [[
 
 function ns.Throttle(frame, interval, fn)
 	local acc = interval
+	local info = debug and debug.getinfo and debug.getinfo(fn, "S")
+	local tag = info and ("tick " .. (info.short_src or "?"):match("[^/\\]+$") .. ":" .. tostring(info.linedefined)) or "tick"
 	frame:SetScript("OnUpdate", function(self, elapsed)
 		acc = acc + elapsed
 		if acc >= interval then
 			acc = 0
+			ns.curTick = tag
 			fn(self)
+			ns.curTick = nil
 		end
 	end)
 end
@@ -337,8 +341,12 @@ loader:SetScript("OnEvent", function(self, event)
 		return
 	end
 	self:UnregisterAllEvents()
-	for _, init in ipairs(ns.inits) do
+	ns.loginAt = GetTime()
+	for i, init in ipairs(ns.inits) do
+		local info = debug and debug.getinfo and debug.getinfo(init, "S")
+		ns.curInit = info and ((info.short_src or "?"):match("[^/\\]+$") .. ":" .. tostring(info.linedefined)) or ("#" .. i)
 		local ok, err = pcall(init)
+		ns.curInit = nil
 		if not ok then
 			print("|cffE8B04AForeverUI|r error: " .. tostring(err))
 		end
@@ -375,6 +383,12 @@ watch:SetScript("OnEvent", function(_, event, addon, func)
 	if addon == ADDON then
 		local msg = "ForeverUI " .. event .. ": " .. tostring(func)
 		print("|cffE8B04A" .. msg .. "|r")
+		ns.blockedLog = ns.blockedLog or {}
+		table.insert(ns.blockedLog, date("%H:%M:%S") .. " " .. event:gsub("ADDON_ACTION_", "") .. " " .. tostring(func)
+			.. " during=" .. tostring(ns.curInit or ns.curTick or "-")
+			.. " t+" .. string.format("%.1f", GetTime() - (ns.loginAt or GetTime())))
+		print("|cffE8B04AFUI|r blocked during " .. tostring(ns.curInit or ns.curTick or "-")
+			.. " t+" .. string.format("%.1f", GetTime() - (ns.loginAt or GetTime())))
 		if not blockedText then
 			blockedText = UIParent:CreateFontString(nil, "OVERLAY")
 			blockedText:SetFont(ns.font, 16, "OUTLINE")
@@ -554,6 +568,48 @@ SlashCmdList.FOREVERUI = function(msg)
 		local l = ns.buffLog or {}
 		if #l == 0 then print("|cffE8B04AFUI blessings|r nothing logged yet") end
 		for i = math.max(1, #l - 19), #l do print("|cffE8B04AFUI|r " .. l[i]) end
+		return
+	end
+	if msg and msg:lower():find("^binds") then
+		-- What is bound to a key, and which pet/collection commands exist.
+		local key = msg:match("^binds%s+(%S+)")
+		if key then
+			print("|cffE8B04AFUI binds|r " .. key:upper() .. " -> " .. tostring((GetBindingAction(key:upper(), true)))
+				.. " | collections=" .. tostring((GetBindingKey("TOGGLECOLLECTIONS"))) .. " pets=" .. tostring((GetBindingKey("TOGGLECOLLECTIONSPETJOURNAL"))) .. " petBind=" .. tostring(ns.petBind) .. " names=" .. tostring(BINDING_NAME_TOGGLECOLLECTIONSPETJOURNAL) .. "/" .. tostring(BINDING_NAME_TOGGLECOLLECTIONS)
+				.. " | blocked: " .. table.concat(ns.blockedLog or { "none" }, "; "))
+			return
+		end
+		for _, cmd in ipairs({ "TOGGLECOLLECTIONS", "TOGGLECOLLECTIONSMOUNTJOURNAL", "TOGGLECOLLECTIONSPETJOURNAL",
+			"TOGGLEPETJOURNAL", "TOGGLEMOUNTJOURNAL", "TOGGLECOMPANIONS", "TOGGLEPETBOOK", "TOGGLESPELLBOOK" }) do
+			local k1, k2 = GetBindingKey(cmd)
+			print("|cffE8B04AFUI binds|r " .. cmd .. " = " .. tostring(k1) .. (k2 and (", " .. k2) or ""))
+		end
+		print("|cffE8B04AFUI binds|r frames: CollectionsJournal=" .. tostring(CollectionsJournal ~= nil)
+			.. " PetJournal=" .. tostring(_G.PetJournal ~= nil) .. " ToggleCollectionsJournal=" .. tostring(ToggleCollectionsJournal ~= nil)
+			.. " CompanionFrame=" .. tostring(_G.CompanionFrame ~= nil) .. " SpellBookCompanionsFrame=" .. tostring(_G.SpellBookCompanionsFrame ~= nil))
+		return
+	end
+	if msg and msg:lower():find("^auras") then
+		-- Your buffs as the game hands them to addons right now.
+		local function d(v) return ns.IsSecret(v) and "SECRET" or tostring(v) end
+		local out = {}
+		for _, filter in ipairs({ "HELPFUL", "HELPFUL|PLAYER" }) do
+			local n = 0
+			for i = 1, 40 do
+				local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, filter)
+				if not ok or type(a) ~= "table" then break end
+				n = n + 1
+				if n <= 8 then out[#out + 1] = filter:gsub("HELPFUL", "H") .. ":" .. d(a.name) .. "/" .. d(a.sourceUnit) .. "/" .. d(a.spellId) .. "/" .. d(a.isFromPlayerOrPlayerPet) end
+			end
+			out[#out + 1] = filter .. " count=" .. n
+		end
+		print("|cffE8B04AFUI auras|r combat=" .. tostring(InCombatLockdown()) .. " " .. table.concat(out, "  "))
+		local pf = ForeverUIPlayer
+		if pf and pf.bless then
+			print("|cffE8B04AFUI auras|r bless slot: name=" .. tostring(pf.bName) .. " exp=" .. tostring(pf.bExp)
+				.. " alpha=" .. tostring(pf.bless:GetAlpha()) .. " shown=" .. tostring(pf.bless:IsShown())
+				.. " readable=" .. tostring(ns.AurasReadable and ns.AurasReadable()))
+		end
 		return
 	end
 	if msg and msg:lower():find("mapicons") then

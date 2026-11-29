@@ -62,7 +62,7 @@ function ns.AuraPicker(parent)
 	ab.label:Hide()
 	local hl = ab:CreateTexture(nil, "HIGHLIGHT")
 	hl:SetAllPoints()
-	hl:SetColorTexture(1, 1, 1, 0.15)
+	hl:SetColorTexture(1, 1, 1, 0.225)
 
 	local menu = CreateFrame("Frame", "ForeverUIAuraMenu", ab, "SecureFrameTemplate")
 	menu:SetPoint("RIGHT", ab, "LEFT", -8, 0)
@@ -100,7 +100,7 @@ function ns.AuraPicker(parent)
 					ns.Border(b, { 0, 0, 0, 0.6 })
 					local h = b:CreateTexture(nil, "HIGHLIGHT")
 					h:SetAllPoints()
-					h:SetColorTexture(1, 1, 1, 0.2)
+					h:SetColorTexture(1, 1, 1, 0.3)
 					b:SetScript("OnEnter", function(self)
 						GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 						GameTooltip:SetText(self.aura)
@@ -388,24 +388,23 @@ table.insert(ns.inits, function()
 	-- Seal / Aura / Forbearance row
 	f.aura = ns.AuraPicker(f)
 	f.aura:SetPoint("TOPLEFT", f.power, "BOTTOMLEFT", 0, -6)
-	-- Active seal, right of the aura, with its timer underneath.
+	-- Order: aura | your blessing on you | active seal (+ timers underneath).
 	f.seal = ns.Icon(f, 24, true)
-	f.seal:SetPoint("LEFT", f.aura, "RIGHT", 6, 0)
 	f.seal.label:SetFont(ns.font, 10, "OUTLINE")
 	f.seal.tex:SetAlpha(0.75)
 	f.seal.fuiBorder:SetAlpha(0.75)
 	f.seal:SetAlpha(0)
 	ns.sealIcon = f.seal
-	-- Your own blessing on yourself, right of the seal.
 	f.bless = ns.Icon(f, 24, true)
-	f.bless:SetPoint("LEFT", f.seal, "RIGHT", 6, 0)
+	f.bless:SetPoint("LEFT", f.aura, "RIGHT", 6, 0)
+	f.seal:SetPoint("LEFT", f.bless, "RIGHT", 6, 0)
 	f.bless.label:SetFont(ns.font, 10, "OUTLINE")
 	f.bless.tex:SetAlpha(0.75)
 	f.bless.fuiBorder:SetAlpha(0.75)
 	f.bless:SetAlpha(0)
 	ns.blessIcon = f.bless
 	f.forb = ns.Icon(f, 30, true)
-	f.forb:SetPoint("LEFT", f.bless, "RIGHT", 6, 0)
+	f.forb:SetPoint("LEFT", f.seal, "RIGHT", 6, 0)
 
 	-- Compact player frame: no name/level, half-height bars.
 	f.name:Hide()
@@ -428,11 +427,17 @@ table.insert(ns.inits, function()
 	-- it: health on the frame, mana on an inner wrapper. Opacities multiply,
 	-- so out of combat (not hovering): both high = 0.04 (effectively hidden),
 	-- one low = 0.2, both low = 1.
-	local wrap = CreateFrame("Frame", nil, f)
+	-- Two plain (non-secure) wrappers carry the secret opacities: giving a
+	-- secret value to the secure unit button itself was refused by the game
+	-- (ADDON_ACTION_FORBIDDEN popup after every reload).
+	local outer = CreateFrame("Frame", nil, f)
+	outer:SetAllPoints()
+	outer:SetFrameLevel(f:GetFrameLevel())
+	local wrap = CreateFrame("Frame", nil, outer)
 	wrap:SetAllPoints()
 	wrap:SetFrameLevel(f:GetFrameLevel())
 	for _, c in ipairs({ f:GetChildren() }) do
-		if c ~= wrap then
+		if c ~= outer then
 			local lvl = c:GetFrameLevel()
 			c:SetParent(wrap)
 			c:SetFrameLevel(lvl)
@@ -494,7 +499,7 @@ table.insert(ns.inits, function()
 			end
 		end
 		ns.fadeDebug.mode = mode
-		if not pcall(f.SetAlpha, f, fa) then f:SetAlpha(0.2); ns.fadeDebug.mode = mode .. " (frame alpha refused)" end
+		if not pcall(outer.SetAlpha, outer, fa) then outer:SetAlpha(0.2); ns.fadeDebug.mode = mode .. " (frame alpha refused)" end
 		if not pcall(wrap.SetAlpha, wrap, wa) then wrap:SetAlpha(1); ns.fadeDebug.mode = ns.fadeDebug.mode .. " (wrap alpha refused)" end
 	end
 	ns.Throttle(CreateFrame("Frame"), 0.1, function() combatFade() end)
@@ -607,18 +612,33 @@ table.insert(ns.inits, function()
 			f.bless:SetAlpha(0)
 		end
 
-		-- Aura
-		local aName, aIcon = ns.FindAura("player", "HELPFUL", function(n, src) return src == "player" and n:find(" Aura$") end)
-		if aName then
-			f.aura.tex:SetTexture(aIcon)
-			f.aura.tex:SetDesaturated(false)
-			f.aura.label:SetText("Aura")
-		elseif InCombatLockdown() then
-			-- Aura names are hidden in combat; auras don't drop, keep what we showed.
-		else
-			f.aura.tex:SetTexture(f.aura.fallbackIcon)
-			f.aura.tex:SetDesaturated(true)
-			f.aura.label:SetText("No aura")
+		-- Aura: paladin auras live on the (hidden) stance bar, and the game
+		-- marks the active one there, in and out of combat. Fall back to the
+		-- buff list. No aura: a plain grey square.
+		local aIcon, known = nil, false
+		if GetNumShapeshiftForms and GetShapeshiftFormInfo then
+			for i = 1, (ns.clean(GetNumShapeshiftForms()) or 0) do
+				local icon, active = GetShapeshiftFormInfo(i)
+				active = ns.clean(active)
+				if active ~= nil then known = true end
+				if active then aIcon = icon end
+			end
+		end
+		if not known and ns.AurasReadable() then
+			local _, icon = ns.FindAura("player", "HELPFUL", function(n, src)
+				return n:find(" Aura$") and (src == "player" or src == nil)
+			end)
+			aIcon, known = icon, true
+		end
+		if known then
+			if aIcon then
+				f.aura.tex:SetTexture(aIcon)
+				f.aura.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+				f.aura.tex:SetDesaturated(false)
+			else
+				f.aura.tex:SetTexture(nil)
+				f.aura.tex:SetColorTexture(0.35, 0.37, 0.4, 0.9)
+			end
 		end
 
 		-- Forbearance
@@ -819,7 +839,8 @@ do
 		local line = date("%H:%M:%S") .. " " .. msg
 		table.insert(log, line)
 		if #log > 40 then table.remove(log, 1) end
-		if loud then print("|cffE8B04AFUI blessings|r " .. msg) end
+		-- Silent now (the "lost" blessings were Blessing of Freedom replacing
+		-- your own; one blessing per paladin per target). /fui bufflog still shows them.
 	end
 	local function isBless(n) return n and (n:find("^Blessing of") or n:find("^Greater Blessing of")) end
 	local function myBlessings()
@@ -838,7 +859,9 @@ do
 	ev:RegisterEvent("PLAYER_REGEN_ENABLED")
 	pcall(ev.RegisterUnitEvent, ev, "UNIT_SPELLCAST_SENT", "player")
 	pcall(ev.RegisterUnitEvent, ev, "UNIT_SPELLCAST_SUCCEEDED", "player")
-	local gotLog = pcall(ev.RegisterEvent, ev, "COMBAT_LOG_EVENT_UNFILTERED")
+	-- No combat-log registration here: on WoW Forever an addon registering
+	-- COMBAT_LOG_EVENT_UNFILTERED is refused (the "blocked" popup at login).
+	local gotLog = false
 	local sentTarget
 	local REMOVE = { SPELL_AURA_REMOVED = true, SPELL_AURA_BROKEN = true, SPELL_AURA_BROKEN_SPELL = true,
 		SPELL_DISPEL = true, SPELL_STOLEN = true }

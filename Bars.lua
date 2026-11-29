@@ -13,7 +13,8 @@ local RSIZE = 30             -- right-side columns
 -- Each row: the action slots it shows and the keys that press them (false =
 -- no key). Keys run across the keyboard. Slots chosen so spells keep their
 -- keys (1..=, sQ..sT, s1..s5) and the consumables row (49-60) stays visible.
--- Shift+L is left free for the quest-list toggle.
+-- Shift+L is left free for the quest-list toggle, Shift+P for the game's
+-- Collections (pets / mounts) window.
 local CENTER_WIDTH = 12
 local CENTER = {
 	-- bottom: combat spells (1 .. =)
@@ -21,7 +22,7 @@ local CENTER = {
 	  keys = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=" } },
 	-- Holy Light row (Shift+Q ..)
 	{ slots = { 61, 62, 63, 64, 65, 72, 13, 14, 15, 16, 17, 18 },
-	  keys = { "SHIFT-Q", "SHIFT-W", "SHIFT-E", "SHIFT-R", "SHIFT-T", "SHIFT-Y", "SHIFT-U", "SHIFT-I", "SHIFT-O", "SHIFT-P", "SHIFT-[", "SHIFT-]" } },
+	  keys = { "SHIFT-Q", "SHIFT-W", "SHIFT-E", "SHIFT-R", "SHIFT-T", "SHIFT-Y", "SHIFT-U", "SHIFT-I", "SHIFT-O", false, "SHIFT-[", "SHIFT-]" } },
 	-- Divine Protection row (Shift+1 ..)
 	{ slots = { 66, 67, 68, 69, 70, 71, 19, 20, 21, 22, 23, 24 },
 	  keys = { "SHIFT-1", "SHIFT-2", "SHIFT-3", "SHIFT-4", "SHIFT-5", "SHIFT-6", "SHIFT-7", "SHIFT-8", "SHIFT-9", "SHIFT-0", "SHIFT--", "SHIFT-=" } },
@@ -798,3 +799,4 @@ table.insert(ns.inits, function()
 	owner:RegisterEvent("PLAYER_REGEN_ENABLED")
 	owner:SetScript("OnEvent", bind)
 end)
+
