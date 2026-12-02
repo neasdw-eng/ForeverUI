@@ -917,3 +917,166 @@ do
 		add("watching blessings (combat log " .. (gotLog and "available" or "NOT available") .. ")")
 	end)
 end
+
+---------------------------------------------------------------------------
+-- Unsealed Wrath (Ret 31-pt talent, WoW Forever): each melee swing stores
+-- an "Echo of <Seal>" stack (max 3, 15 s). Swapping to a different Seal
+-- spends them on your next hit, each stack procs the stored Seal once.
+-- Indicator right of your seal: stored Seal's icon, stack count, timer;
+-- gold border + glow at 3 stacks = swap now.
+---------------------------------------------------------------------------
+local ECHOES = { "Command", "Righteousness", "Fury", "Justice", "Light", "Wisdom" }
+ns.uwProbe = { log = {} }
+table.insert(ns.inits, function()
+	local pf = ForeverUIPlayer
+	if not pf or select(2, UnitClass("player")) ~= "PALADIN" then return end
+	local parent = pf.fadeWrap or pf
+	local e = ns.Icon(parent, 24, true)
+	e.label:SetFont(ns.font, 10, "OUTLINE")
+	e.count = ns.Text(e, 13, "CENTER")
+	e.count:SetFont(ns.font, 13, "OUTLINE")
+	e.count:SetPoint("CENTER", 0, 0)
+	e.glow = e:CreateTexture(nil, "OVERLAY")
+	e.glow:SetPoint("TOPLEFT", -4, 4)
+	e.glow:SetPoint("BOTTOMRIGHT", 4, -4)
+	e.glow:SetColorTexture(1, 0.8, 0.3, 0.35)
+	e.glow:Hide()
+	e:SetAlpha(0)
+	e:SetPoint("LEFT", pf.seal, "RIGHT", 6, 0)
+	-- Forbearance moves one slot right.
+	if pf.forb then pf.forb:ClearAllPoints(); pf.forb:SetPoint("LEFT", e, "RIGHT", 6, 0) end
+	pf.echo = e
+	ns.echoIcon = e
+
+	local byName = C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName
+	local function read()
+		-- Returns icon, stacks (may be a secret number), expiration, readable
+		local best
+		for _, s in ipairs(ECHOES) do
+			local a
+			if byName then
+				local ok, r = pcall(byName, "player", "Echo of " .. s, "HELPFUL")
+				if ok then a = r end
+			end
+			if not a and ns.AurasReadable() and C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+				for i = 1, 40 do
+					local ok, x = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+					if not ok or type(x) ~= "table" then break end
+					if ns.clean(x.name) == "Echo of " .. s then a = x break end
+				end
+			end
+			if type(a) == "table" then
+				best = best or { icon = a.icon, stacks = a.applications, exp = a.expirationTime, seal = s }
+			end
+		end
+		return best
+	end
+
+	-- In combat the game hides your buffs (and the combat log) from addons,
+	-- so Echo stacks can't be read. Estimate them instead: while auto-attack
+	-- is on, you swing once per weapon-speed seconds, and each swing with a
+	-- Seal adds a stack of that Seal's Echo (max 3). Swapping Seals starts
+	-- a new count. Shown with a "~" so you know it's an estimate.
+	local atkStart, swapAt, swapSeal
+	local est = CreateFrame("Frame")
+	est:RegisterEvent("PLAYER_ENTER_COMBAT") -- auto-attack turned on
+	est:RegisterEvent("PLAYER_LEAVE_COMBAT") -- auto-attack turned off
+	pcall(est.RegisterUnitEvent, est, "UNIT_SPELLCAST_SUCCEEDED", "player")
+	est:SetScript("OnEvent", function(_, ev, _, _, id)
+		local now = GetTime()
+		if ev == "PLAYER_ENTER_COMBAT" then atkStart = now
+		elseif ev == "PLAYER_LEAVE_COMBAT" then atkStart = nil
+		else
+			local cur = ns.CurrentSeal and ns.CurrentSeal()
+			if cur and cur.castAt and now - cur.castAt < 0.5 then swapAt, swapSeal = now, cur end
+		end
+	end)
+	-- Weapon speed is hidden in combat too: remember it from out of combat,
+	-- or read it off the weapon's tooltip ("Speed 3.60").
+	local cachedSpeed
+	local function weaponSpeed()
+		local live = ns.clean(UnitAttackSpeed("player"))
+		if live and live > 0 then cachedSpeed = live return live end
+		if cachedSpeed then return cachedSpeed end
+		if C_TooltipInfo and C_TooltipInfo.GetInventoryItem then
+			local ok, info = pcall(C_TooltipInfo.GetInventoryItem, "player", 16)
+			if ok and type(info) == "table" and info.lines then
+				for _, l in ipairs(info.lines) do
+					for _, t in ipairs({ ns.clean(l.leftText), ns.clean(l.rightText) }) do
+						local v = type(t) == "string" and tonumber(t:match("^Speed%s+([%d%.]+)"))
+						if v then cachedSpeed = v return v end
+					end
+				end
+			end
+		end
+	end
+	C_Timer.After(2, weaponSpeed)
+	local spd = CreateFrame("Frame")
+	spd:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+	spd:RegisterEvent("PLAYER_REGEN_ENABLED")
+	spd:SetScript("OnEvent", function() cachedSpeed = nil; weaponSpeed() end)
+	ns.uwSpeed = weaponSpeed
+
+	local function estimate()
+		if not atkStart then return end
+		local cur = ns.CurrentSeal and ns.CurrentSeal()
+		if not cur then return end
+		local speed = weaponSpeed()
+		if not speed or speed <= 0 then return end
+		local now = GetTime()
+		local swings
+		if swapAt and swapAt > atkStart then
+			swings = math.floor((now - swapAt) / speed)        -- next swing comes within one speed
+		else
+			swings = math.floor((now - atkStart) / speed) + 1  -- first swing lands right away
+		end
+		if swings < 1 then return end
+		return { icon = cur.icon, stacks = math.min(3, swings), estimate = true }
+	end
+
+	ns.uwState = function()
+		local cur = ns.CurrentSeal and ns.CurrentSeal()
+		return string.format("atk=%s swap=%s seal=%s speed=%s icon=%s alpha=%s est=%s read=%s",
+			atkStart and string.format("%.0fs ago", GetTime() - atkStart) or "off",
+			swapAt and string.format("%.0fs ago", GetTime() - swapAt) or "-",
+			cur and tostring(cur.id) or "none", tostring(ns.clean(UnitAttackSpeed("player"))) .. "/cached " .. tostring(weaponSpeed()),
+			tostring(e:IsShown()) .. "/" .. tostring(e:GetParent() and e:GetParent():IsVisible()),
+			tostring(e:GetAlpha()), tostring(estimate() and estimate().stacks), tostring(read() ~= nil))
+	end
+	local probeTick = 0
+	ns.Throttle(CreateFrame("Frame"), 0.1, function()
+		local d = read()
+		if not d and (InCombatLockdown() or ns.clean(UnitAffectingCombat("player"))) then d = estimate() end
+		local inCombat = InCombatLockdown()
+		-- Probe: what does the client give us in combat? (/fui uw)
+		if inCombat then
+			probeTick = probeTick + 1
+			if probeTick % 10 == 0 then
+				local p = ns.uwProbe
+				p.ticks = (p.ticks or 0) + 1
+				if d then p.seen = (p.seen or 0) + 1; p.secretStacks = ns.IsSecret(d.stacks) or p.secretStacks end
+			end
+		end
+		if not d then
+			e:SetAlpha(0)
+			return
+		end
+		e:SetAlpha(1)
+		pcall(e.tex.SetTexture, e.tex, d.icon)
+		local n = d.stacks
+		if ns.IsSecret(n) then
+			pcall(e.count.SetText, e.count, n) -- the game can show it even if we can't read it
+			e.glow:Hide()
+			ns.SetBorderColor(e, { 0, 0, 0, 0.6 })
+		else
+			n = tonumber(n) or 1
+			if n < 1 then n = 1 end
+			e.count:SetText(d.estimate and ("~" .. n) or n)
+			local full = n >= 3
+			e.glow:SetShown(full)
+			ns.SetBorderColor(e, full and { 1, 0.8, 0.3, 1 } or { 0, 0, 0, 0.6 })
+		end
+		local exp = ns.clean(d.exp)
+		e.label:SetText((exp and exp > 0) and ns.FmtTime(exp - GetTime()) or "")
+	end)
+end)

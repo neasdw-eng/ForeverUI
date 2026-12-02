@@ -16,6 +16,7 @@ Personal project, shared as-is.
 - **Shift+V**: show/hide damage meter (hidden after each reload)
 - **Shift+C**: show/hide chat (Enter still opens it to type)
 - **Shift+N**: show/hide the minimap corner
+- **Shift+P**: Collections (pets / mounts); left free on the action bars
 - **B**: open/close all bags via Blizzard's own Open All Bags (bag bar appears while open)
 - **Enter**: chat (input box hidden otherwise)
 
@@ -28,6 +29,8 @@ Personal project, shared as-is.
   (or while holding a spell). A **FUI Reload** (`/reload`) macro is placed there once.
 - Center bars + XP bar: out of combat, shown only while hovered; always shown in combat.
 - Open bags draw in front of the action bars.
+- Unsealed Wrath: icon right of your seal shows stored Echo stacks (estimated in combat,
+  marked ~), gold glow at 3 = swap seals.
 - Target frame shows your debuffs on the target (Judgements etc.) with timers.
 - Player bars/icons fade to 20% out of combat (full with an attackable target).
 - Under the bars: aura, active seal + timer, your blessing on you + timer, Forbearance.

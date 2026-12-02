@@ -423,7 +423,9 @@ table.insert(ns.inits, function()
 	b.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 	ns.Border(b, C.accent)
 	b:Hide()
-	if ns.sealIcon then
+	if ns.echoIcon then
+		b:SetPoint("LEFT", ns.echoIcon, "RIGHT", 6, 0)
+	elseif ns.sealIcon then
 		b:SetPoint("LEFT", ns.sealIcon, "RIGHT", 6, 0)
 	elseif ForeverUIAuraButton then
 		b:SetPoint("LEFT", ForeverUIAuraButton, "RIGHT", 6, 0)

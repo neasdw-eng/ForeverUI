@@ -612,6 +612,16 @@ SlashCmdList.FOREVERUI = function(msg)
 		end
 		return
 	end
+	if msg and msg:lower():find("^uw") then
+		local p = ns.uwProbe or {}
+		local known = IsPlayerSpell and IsPlayerSpell(1310735)
+		print("|cffE8B04AFUI uw|r talent=" .. tostring(known) .. " combatlog=" .. tostring(CombatLogGetCurrentEventInfo ~= nil)
+			.. " byName=" .. tostring(C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName ~= nil)
+			.. " | in-combat checks=" .. tostring(p.ticks or 0) .. " echo seen=" .. tostring(p.seen or 0)
+			.. " secretStacks=" .. tostring(p.secretStacks))
+		if ns.uwState then print("|cffE8B04AFUI uw|r " .. ns.uwState()) else print("|cffE8B04AFUI uw|r indicator not built (init skipped or errored)") end
+		return
+	end
 	if msg and msg:lower():find("mapicons") then
 		-- List visible named frames whose centre is over the minimap.
 		local l, r, t, b = Minimap:GetLeft(), Minimap:GetRight(), Minimap:GetTop(), Minimap:GetBottom()
